@@ -13,7 +13,7 @@ export function pack(W) {
   const edges = [...R.liveEdges()].map(e => [map.get(e.a), map.get(e.b), r1(e.cx), r1(e.cz), e.type, e.straight ? 1 : 0, e.fixed ? 1 : 0, r1(e.flow[0]), r1(e.flow[1])]);
   const lots = L.list.map(l => {
     const a = [r1(l.x), r1(l.z), Math.round(l.dx * 1e4) / 1e4, Math.round(l.dz * 1e4) / 1e4, l.zone];
-    if (l.zone === 4) a.push(l.f, l.b.seed, l.b.broken);
+    if (l.zone === 4) { a.push(l.f, l.b.seed, l.b.broken); if (l.b.move) a.push(l.b.move); }
     else if (l.b) a.push(l.b.lv, r1(l.b.occ), r1(l.b.sat), l.b.age, r1(l.b.build), l.b.seed, r1(l.b.late), r1(l.b.min));
     if (l.zone !== 4 && l.b && (l.b.trash || l.b.vac || l.b.fire)) a.push(Math.round(l.b.trash), l.b.vac ? 1 : 0, l.b.fire, Math.min(99, l.b.help));
     return a;
@@ -48,7 +48,7 @@ export function unpack(W, d) {
     const r = R.nearestEdge(l.x + l.dx * 20, l.z + l.dz * 20, 3);
     if (!r) continue;
     l.e = r.e.id; l.s = r.s;
-    if (fac && l.zone) { l.f = a[5]; l.b = newBuilding(0); l.b.build = 1; l.b.seed = num(a[6], 0, 997, 1) | 0; l.b.broken = num(a[7], 0, 24, 0) | 0; }
+    if (fac && l.zone) { l.f = a[5]; l.b = newBuilding(0); l.b.build = 1; l.b.seed = num(a[6], 0, 997, 1) | 0; l.b.broken = num(a[7], 0, 24, 0) | 0; l.b.move = num(a[8], 0, 24, 0) | 0; }
     else if (l.zone && a.length > 5) {
       l.b = newBuilding(num(a[5], 0, l.zone === 3 ? 2 : 3, 0) | 0);
       l.b.occ = num(a[6], 0, 300, 0); l.b.sat = num(a[7], 0, 100, 60); l.b.age = num(a[8], 0, 1e9, 0); l.b.build = num(a[9], 0, 1, 1); l.b.seed = num(a[10], 0, 997, 1) | 0; l.b.late = num(a[11], 0, 20, 1); l.b.min = num(a[12], 0, 999, 0);

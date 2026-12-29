@@ -2,7 +2,7 @@
 import * as THREE from '../lib/three.module.js';
 import { heightGrid, heightAt, fbm, isFlat, isWater, HALF, WATER_Y, natural, blockCenter, DIG } from './terrain.js';
 import { ROAD, pointAt } from './roads.js';
-import { LOT_W, LOT_D, FAC } from './buildings.js';
+import { LOT_W, LOT_D, FAC, MOVE } from './buildings.js';
 import { TILE, NT } from './land.js';
 import { PC } from './sim.js';
 import { peopleParts, moodOf } from './people.js';
@@ -730,10 +730,10 @@ export class View {
         else { const far = b.far, th = l.zone < 3 && !((b.cover || 0) > 0.35); c = f ? (f.fire || f.safe ? [.5, .25, .7] : [.5, .5, .5]) : far && th ? [.45, .02, .1] : far ? [.95, .5, .02] : th ? [.1, .3, .95] : [.12, .6, .25]; }
         B.zone.add(l.x, Y.pad + 0.03, l.z, LOT_W - 0.6, 1, LOT_D + 6, l.dx, l.dz, ...c);
       } else if (this.layer === 'util' && l.b) {
-        const b = l.b, c = l.zone === 4 ? (b.broken ? [.9, .1, .1] : [.5, .25, .7]) : b.dark && b.dry ? [.45, .02, .1] : b.dark ? [.95, .5, .02] : b.dry ? [.1, .3, .95] : [.12, .6, .25];
+        const b = l.b, c = l.zone === 4 ? (b.broken || b.move ? [.9, .1, .1] : [.5, .25, .7]) : b.dark && b.dry ? [.45, .02, .1] : b.dark ? [.95, .5, .02] : b.dry ? [.1, .3, .95] : [.12, .6, .25];
         B.zone.add(l.x, Y.pad + 0.03, l.z, LOT_W - 0.6, 1, LOT_D + 6, l.dx, l.dz, ...c);
       } else if (this.zoneMode || (l.zone && !l.b)) {
-        const c = zc[l.zone], k = this.zoneMode ? 1 : 0.8;
+        const mv = this.moving, c = mv && l === mv.to ? [1, .72, .02] : mv && l === mv.from ? [.95, .3, .05] : zc[l.zone], k = this.zoneMode ? 1 : 0.8;
         if (!l.b || this.zoneMode) B.zone.add(l.x, Y.pad + 0.03, l.z, LOT_W - 1.2, 1, LOT_D - 1.2, l.dx, l.dz, c[0] * k, c[1] * k, c[2] * k);
       }
       if (l.b) this.building(l);
@@ -751,7 +751,7 @@ export class View {
     if (b.vac) for (let i = 0; i < 5; i++) { const p = at(-7 + ((s * (i + 3)) % 15), 7 + ((s + i * 5) % 4) * .9); B.green.add(p[0], 0, p[1], 1.5, 1.2, 1.5, l.dx, l.dz, .2, .32, .08); }
     if (b.trash > 25) for (let i = 0; i < Math.min(6, 1 + b.trash / 14); i++) { const p = at(-4 + (i % 3) * 1.1, 9 + Math.floor(i / 3) * 1); B.green.add(p[0], 0, p[1], 1.25, 1.1, 1.25, l.dx, l.dz, ...(i % 2 ? [.62, .68, .74] : [.12, .28, .5])); }
     if (b.fire && l.zone < 4) this.fires.push([l.x, [[7, 8, 24, 60], [5, 13, 25, 60], [7, 10, 14]][l.zone - 1][b.lv], l.z]);
-    if (l.zone === 4) return this.facility(l, { at, wall, roof, pad });
+    if (l.zone === 4) return b.move ? this.moveSite(l, { at, wall, pad }) : this.facility(l, { at, wall, roof, pad });
     // 工事中
     if (b.build < 1) {
       pad([.42, .36, .27]);
@@ -803,6 +803,14 @@ export class View {
     }
   }
 
+  /** 移設の工事中：足場がだんだん高くなり、クレーンが立つ */
+  moveSite(l, { at, wall, pad }) {
+    const B = this.b, H = 3 + (1 - l.b.move / MOVE.hours) * 10, yel = [.86, .55, .03];
+    pad([.42, .36, .27]); wall(-1.5, -1.5, 0, 10, H, 11, [.36, .5, .56], 4);
+    for (const r of [-7, 4]) for (const f of [-7.5, 4.5]) wall(r, f, 0, .35, H + 1.5, .35, [.62, .63, .62], 0);
+    const [x, z] = at(6.4, -3); B.tube.add(x, 0, z, 1.1, 22, 1.1, l.dx, l.dz, ...yel); wall(1.5, -3, 21, 15, .9, .9, yel, 0); wall(-4, -3, H + 3, .2, 18 - H, .2, [.2, .2, .2], 0);
+    for (const r of [-6, -2, 2, 6]) wall(r, 9, 0, 3.2, 1.3, .25, r % 4 ? [.9, .9, .88] : yel, 0);
+  }
   /** 施設の形 */
   facility(l, { at, wall, roof, pad }) {
     const B = this.b, k = l.f, tube = (r, f, y, w, h, c) => { const [x, z] = at(r, f); B.tube.add(x, y, z, w, h, w, l.dx, l.dz, ...c); };

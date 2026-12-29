@@ -112,3 +112,5 @@ table { width: 100%; border-collapse: collapse; font-size: 15px; } td { padding:
 /* 何に乗る？ */
 .rides { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 10px; } .rides .btn { min-height: 76px; display: grid; gap: 3px; align-content: center; text-align: left; padding: 10px 16px; } .rides b { font-size: 18px; } .rides small { font-weight: 400; }
 #hud::before { content: ''; position: fixed; inset: 0; background: #0b0e12; opacity: 0; pointer-events: none; transition: opacity .35s; } body.tunnel #hud::before { opacity: .985; }
+.options .wide { flex: 0 0 100%; text-align: center; white-space: normal; } .options > span:not(.wide):has(~ .wide) { flex: 0 1 auto; }
+@media (orientation: portrait) { .options > span:not(.wide):has(~ .wide) { flex: 0 0 100%; text-align: center; white-space: normal; } }

@@ -7,6 +7,12 @@ export const ZONE = { none: 0, home: 1, shop: 2, factory: 3 };
 export const ZONE_NAME = ['', '住宅', 'お店', '工場', '施設'];
 
 // 施設。power=電気、water=水、trash=ゴミ（何人ぶんか）、safe=どろぼうをふせぐ、dirty=よごれた空気、happy=まわりの家のうれしさ、r=とどく広さ(m)
+/** 移設：お金は新しく建てる時の半分。工事中（ゲームの中の12時間）は動かない */
+export const MOVE = { rate: 0.5, hours: 12 };
+export const moveCost = f => Math.round(FAC[f].cost * MOVE.rate);
+/** 施設が動いているか（故障中と移設の工事中は止まる） */
+export const running = l => !l.b.broken && !l.b.move;
+
 export const FAC = {
   wind: { name: '風力発電', kind: '電気', cost: 1.3e8, keep: 8e5, power: 700 },
   solar: { name: '太陽光発電', kind: '電気', cost: 1.8e8, keep: 6e5, power: 1000 },
@@ -189,8 +195,10 @@ export class Lots {
   clear(l) { l.b = null; l.zone = 0; l.f = null; this.version++; }
   /** 施設を建てる */
   place(l, f) { l.zone = 4; l.f = f; l.b = newBuilding(0); l.b.build = 1; this.version++; }
+  /** 施設を移す。工事が終わるまでは止まる */
+  move(a, b) { const f = a.f, s = a.b.seed; this.clear(a); this.place(b, f); b.b.seed = s; b.b.move = MOVE.hours; }
 }
 
 export function newBuilding(lv = 0) {
-  return { lv, occ: 0, sat: 60, age: 0, build: 0, seed: Math.floor(Math.random() * 997), late: 1, min: 0, empty: 0, dark: false, dry: false, broken: 0, trash: 0, fire: 0, help: 0, vac: false, crush: 1, far: false, open: false };
+  return { lv, occ: 0, sat: 60, age: 0, build: 0, seed: Math.floor(Math.random() * 997), late: 1, min: 0, empty: 0, dark: false, dry: false, broken: 0, trash: 0, fire: 0, help: 0, vac: false, crush: 1, far: false, open: false, move: 0 };
 }

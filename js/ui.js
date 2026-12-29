@@ -1,6 +1,6 @@
 // 操作画面：指やマウスの動き、ボタン、お知らせ、お金の画面
 import { ROAD } from './roads.js';
-import { KIND, FAC, ZONE_NAME } from './buildings.js';
+import { KIND, FAC, ZONE_NAME, MOVE, moveCost, running } from './buildings.js';
 import { isWater, ground, setCuts, digCheck, digVolume, blockAt, DIG, HALF } from './terrain.js';
 import { moodOf, portrait } from './people.js';
 import { TRANSIT, COLORS } from './transit.js';
@@ -129,7 +129,8 @@ export class UI {
   setTool(t) {
     this.tool = t; this.cancelOp(); this.bend = null; this.closeCard();
     for (const b of $('tools').querySelectorAll('[data-t]')) b.classList.toggle('on', b.dataset.t === t);
-    const z = !!ZONES[t] || t === 'break' || t === 'fac';
+    const z = !!ZONES[t] || t === 'break' || t === 'fac' || t === 'move';
+    if (t !== 'move') this.W.view.moving = null;
     this.draft.pts = []; this.draft.plan = null; if (this.W.transit) this.W.view.setLines(t === 'transit' || this.W.view.layer === 'line');
     this.portDraft = null; this.W.view.setPortPlan(null);
     this.W.view.landMode = t === 'land'; this.labKey = ''; this.pick.clear(); this.digShow();
@@ -171,6 +172,7 @@ export class UI {
       for (const b of o.querySelectorAll('[data-kind]')) b.onclick = () => { this.kind = b.dataset.kind; this.fac = Object.keys(FAC).find(k => FAC[k].kind === this.kind); this.options(); if (this.kind === '空港') this.toast('空港を置きたい場所をタップしてね', 3500); };
       for (const b of o.querySelectorAll('[data-f]')) b.onclick = () => { this.fac = b.dataset.f; for (const c of b.parentNode.children) c.classList.toggle('on', c === b); if (FAC[this.fac].port) this.toast('空港を置きたい場所をタップしてね', 3500); };
     }
+    else if (t === 'move') this.moveOptions(o);
     else if (t === 'break') o.innerHTML = '<span>道や建物をタップでこわす。なぞると区画を消せるよ</span>';
   }
 
@@ -351,6 +353,7 @@ export class UI {
     }
     if (this.tool === 'break') return this.breakAt(g);
     if (this.tool === 'fac') return this.placeFac(g);
+    if (this.tool === 'move') return this.tapMove(g);
     if (this.tool === 'transit') return this.tapTransit(g, x, y);
     if (this.tool === 'land') return this.buyLand(W.roads.land.index(g.x, g.z), g);
     if (this.tool === 'name') return this.nameArea(g);
@@ -512,10 +515,45 @@ export class UI {
     if (!l) return this.no('道ぞいの、四角い土地をタップしてね');
     if (l.b) return this.no('もう建物があるよ。先にこわしてね');
     if (F.need > C.pop) return this.no(`人口が${F.need.toLocaleString()}人になると建てられるよ`);
-    if (F.wet) { let ok = false; for (let r = 20; r <= 120 && !ok; r += 20) for (let i = 0; i < 16; i++) if (isWater(l.x + Math.cos(i * Math.PI / 8) * r, l.z + Math.sin(i * Math.PI / 8) * r)) { ok = true; break; } if (!ok) return this.no('浄水場は、川か海の近くに建ててね'); }
+    if (F.wet && !this.nearWater(l)) return this.no('浄水場は、川か海の近くに建ててね');
     if (F.cost > C.money) return this.no('お金が足りません');
     W.mark(); C.money -= F.cost; W.lots.place(l, this.fac); C.scan(); this.beep('build');
     this.toast(`${F.name}ができました`); if (!C.connected(l)) this.toast('となり町への道とつなぐと、動きはじめるよ'); this.refresh();
+  }
+  nearWater(l) { for (let r = 20; r <= 120; r += 20) for (let i = 0; i < 16; i++) if (isWater(l.x + Math.cos(i * Math.PI / 8) * r, l.z + Math.sin(i * Math.PI / 8) * r)) return true; return false; }
+  // ---------- 移設 ----------
+  startMove(l) {
+    if (l.b.move) return this.no('いま移設の工事中だよ');
+    if (moveCost(l.f) > this.W.city.money) return this.no(`お金が足りません（${yen(moveCost(l.f))}かかります）`);
+    this.setTool('move'); this.W.view.moving = { from: l, to: null }; this.W.lots.version++; this.options(); this.beep('tap');
+  }
+  /** 移す物と場所が、まだちゃんとあるか */
+  moveOk() { const m = this.W.view.moving; return !!m && m.from.alive !== false && m.from.zone === 4 && !!m.from.b && !m.from.b.move; }
+  moveOptions(o) {
+    const m = this.W.view.moving; if (!m) { o.innerHTML = ''; return; }
+    const C = this.W.city, F = FAC[m.from.f], on = running(m.from) && C.connected(m.from), short = (u, v) => on && v && u.have - v < u.need;
+    const warn = short(C.power, F.power) ? '工事中は、電気が足りなくなるよ！先にべつの発電所を作ると安心' : short(C.water, F.water) ? '工事中は、水が足りなくなるよ！先にべつの水の施設を作ると安心' : !C.calm && short(C.trash, F.trash) ? '工事中は、ゴミを集めきれなくなるよ' : F.fire && C.run.filter(l => FAC[l.f].fire).length < 2 ? '工事中は、消防車が出られないよ' : '';
+    o.innerHTML = `<span>${m.to ? `${F.name}をここに移す・${yen(moveCost(m.from.f))}` : `${F.name}を移す場所をタップしてね（${yen(moveCost(m.from.f))}）`}</span><button class="btn" id="mN">やめる</button><button class="btn main" id="mO" ${m.to ? '' : 'disabled'}>ここに移す</button><span class="wide ${warn ? 'bad' : ''}">${warn || `工事は${MOVE.hours}時間。そのあいだは止まるよ`}</span>`;
+    $('mN').onclick = () => this.setTool('look'); $('mO').onclick = () => this.doMove();
+  }
+  tapMove(g) {
+    const W = this.W, m = W.view.moving, l = W.lots.at(g.x, g.z);
+    if (!this.moveOk()) { this.setTool('look'); return this.no('移す施設が、なくなっているよ'); }
+    if (!l) return this.no('道ぞいの、四角い土地をタップしてね');
+    if (l === m.from) return this.no('それは、今ある場所だよ');
+    if (l.b) return this.no('もう建物があるよ。あいている土地をえらんでね');
+    if (FAC[m.from.f].wet && !this.nearWater(l)) return this.no('浄水場は、川か海の近くに移してね');
+    m.to = l; W.lots.version++; this.options(); this.beep('tap');
+    if (!W.city.connected(l)) this.toast('ここは、となり町への道とつながっていないよ');
+  }
+  doMove() {
+    const W = this.W, C = W.city, m = W.view.moving;
+    if (!this.moveOk() || !m.to) { this.setTool('look'); return this.no('移す施設が、なくなっているよ'); }
+    if (m.to.alive === false || m.to.b) { m.to = null; W.lots.version++; this.options(); return this.no('そこには、もう移せないよ。べつの土地をえらんでね'); }
+    const f = m.from.f, cost = moveCost(f), to = m.to;
+    if (cost > C.money) return this.no(`お金が足りません（${yen(cost)}かかります）`);
+    W.mark(); C.money -= cost; W.lots.move(m.from, to); C.scan(); this.setTool('look'); this.beep('build');
+    this.toast(`${FAC[f].name}の移設が始まりました。${MOVE.hours}時間で終わるよ`); this.showLot(to); this.refresh();
   }
   buyLand(k, g) {
     const W = this.W, C = W.city, L = W.roads.land;
@@ -585,7 +623,9 @@ export class UI {
     if (!b) return this.showCard(`<h3>${l.zone ? ZONE_NAME[l.zone] + 'の予定地' : '空き地'}</h3><p>${C.explain(l)}</p>`);
     if (l.zone === 4) {
       const F = FAC[l.f];
-      return this.showCard(`<h3>${F.name}</h3><dl>${F.power ? `<dt>作る電気</dt><dd>${b.broken ? 0 : F.power.toLocaleString()}人ぶん</dd>` : ''}${F.trash ? `<dt>集められるゴミ</dt><dd>${F.trash.toLocaleString()}人ぶん</dd>` : ''}${F.water ? `<dt>作る水</dt><dd>${b.broken ? 0 : F.water.toLocaleString()}人ぶん</dd>` : ''}<dt>毎月のお金</dt><dd>${yen(F.keep)}</dd></dl><p>${b.broken ? `こわれています。あと${b.broken}時間で直ります` : !C.connected(l) ? C.explain(l) : F.fire ? '火事が起きると、消防車が走ります。道がこんでいると、おそくなるよ' : F.safe ? `まわり${F.r}mを、どろぼうから守ります` : F.happy ? `まわり${F.r}mの家がうれしくなります` : F.dirty ? 'けむりが出ます。家から遠いほうがいいよ' : '元気に動いています'}</p>`);
+      this.showCard(`<h3>${F.name}</h3><dl>${F.power ? `<dt>作る電気</dt><dd>${!running(l) ? 0 : F.power.toLocaleString()}人ぶん</dd>` : ''}${F.trash ? `<dt>集められるゴミ</dt><dd>${!running(l) ? 0 : F.trash.toLocaleString()}人ぶん</dd>` : ''}${F.water ? `<dt>作る水</dt><dd>${!running(l) ? 0 : F.water.toLocaleString()}人ぶん</dd>` : ''}<dt>毎月のお金</dt><dd>${yen(F.keep)}</dd></dl><p>${b.move ? `移設の工事中です。あと${b.move}時間で動きはじめます` : b.broken ? `こわれています。あと${b.broken}時間で直ります` : !C.connected(l) ? C.explain(l) : F.fire ? '火事が起きると、消防車が走ります。道がこんでいると、おそくなるよ' : F.safe ? `まわり${F.r}mを、どろぼうから守ります` : F.happy ? `まわり${F.r}mの家がうれしくなります` : F.dirty ? 'けむりが出ます。家から遠いほうがいいよ' : '元気に動いています'}</p>${b.move ? '' : `<div class="row"><button class="btn" id="fM">移設する（${yen(moveCost(l.f))}）</button></div>`}`);
+      if (!b.move) $('fM').onclick = () => this.startMove(l);
+      return;
     }
     const K = KIND[l.zone][b.lv], home = l.zone === 1;
     let h = `<h3>${K.name}</h3>`;

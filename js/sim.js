@@ -1,6 +1,6 @@
 // 街の計算：人口・仕事・お金・住民の気持ち。1時間ごとに進む
 import { ROAD, BRIDGE } from './roads.js';
-import { KIND, FAC, ZONE_NAME, newBuilding } from './buildings.js';
+import { KIND, FAC, ZONE_NAME, newBuilding, running } from './buildings.js';
 import { HALF } from './terrain.js';
 
 export const HOUR_SEC = 2.5;           // ゲームの1時間 = 2.5秒（ふつうの速さ）
@@ -99,7 +99,7 @@ export class City {
     this.count = { 1: 0, 2: 0, 3: 0, 4: 0 };
     const fill = this.jobs.fill || 0, P = { need: 0, have: NEIGHBOR }, Q = { need: 0, have: NEIGHBOR }, G = { need: 0, have: NEIGHBOR };
     this.vacs = 0; this.vacMap.fill(0); this.joyful = 0;
-    this.fac = []; this.facKeep = 0;
+    this.fac = []; this.run = []; this.facKeep = 0; // fac=全部の施設、run=今動いている施設
     for (const l of this.lots.list) {
       if (!l.zone) continue;
       const b = l.b;
@@ -108,8 +108,9 @@ export class City {
       if (b.build < 1) continue;
       const on = this.connected(l);
       if (l.zone === 4) {
-        const F = FAC[l.f]; this.fac.push(l); this.facKeep += F.keep; if (F.happy) this.joyful++;
-        if (on && !b.broken) { P.have += F.power || 0; Q.have += F.water || 0; G.have += F.trash || 0; }
+        const F = FAC[l.f]; this.fac.push(l); this.facKeep += F.keep; if (!running(l)) continue;
+        this.run.push(l); if (F.happy) this.joyful++;
+        if (on) { P.have += F.power || 0; Q.have += F.water || 0; G.have += F.trash || 0; }
         continue;
       }
       if (b.vac) { this.vacs++; this.vacMap[cell(l.x, l.z)]++; continue; } // 空き家・空き店舗
@@ -171,7 +172,7 @@ export class City {
     for (const l of this.lots.list) {
       if (!l.b || l.b.build < 1) continue;
       if (l.zone === 3) A[cell(l.x, l.z)] += [0.5, 1.3, 2.8][l.b.lv] * this.jobs.fill * cut;
-      else if (l.zone === 4 && FAC[l.f].dirty && !l.b.broken) A[cell(l.x, l.z)] += FAC[l.f].dirty * cut;
+      else if (l.zone === 4 && FAC[l.f].dirty && running(l)) A[cell(l.x, l.z)] += FAC[l.f].dirty * cut;
     }
     for (const e of this.roads.liveEdges()) { const f = (e.flow[0] + e.flow[1]) / 900; if (f > 0.3) { const p = e.pts[e.pts.length >> 1]; A[cell((p.x + e.pts[0].x) / 2, (p.z + e.pts[0].z) / 2)] += f * 0.25; } }
     for (let j = 0; j < PC; j++) for (let i = 0; i < PC; i++) {
@@ -179,7 +180,7 @@ export class City {
       const s = (i ? A[k - 1] : c) + (i < PC - 1 ? A[k + 1] : c) + (j ? A[k - PC] : c) + (j < PC - 1 ? A[k + PC] : c);
       B[k] = (c * 0.55 + s * 0.1125) * 0.95;
     }
-    for (const l of this.fac) if (l.f === 'park') { const k = cell(l.x, l.z); B[k] *= 0.8; }
+    for (const l of this.run) if (l.f === 'park') { const k = cell(l.x, l.z); B[k] *= 0.8; }
     this.air = B; this._air = A;
   }
   airAt(x, z) { return this.air[cell(x, z)]; }
@@ -187,7 +188,7 @@ export class City {
   /** 公園や神社が近いと、うれしい */
   joy(l) {
     let v = 0;
-    for (const f of this.fac) { const F = FAC[f.f]; if (F.happy) { const d = Math.hypot(f.x - l.x, f.z - l.z); if (d < F.r) v += F.happy * (1 - d / F.r * 0.6); } }
+    for (const f of this.run) { const F = FAC[f.f]; if (F.happy) { const d = Math.hypot(f.x - l.x, f.z - l.z); if (d < F.r) v += F.happy * (1 - d / F.r * 0.6); } }
     return Math.min(14, v);
   }
 
@@ -206,7 +207,7 @@ export class City {
     }
     if (change) this.lots.version++;
     // ゴミ収集車が走る
-    const from = this.fac.filter(l => FAC[l.f].trash && !l.b.broken && this.connected(l));
+    const from = this.run.filter(l => FAC[l.f].trash && this.connected(l));
     if (from.length && this.hour >= 6 && this.hour <= 16 && this.lots.list.length) for (let i = 0; i < 2; i++) {
       const a = from[Math.floor(Math.random() * from.length)], b = this.lots.list[Math.floor(Math.random() * this.lots.list.length)];
       if (!b.b || a === b || !this.connected(b)) continue;
@@ -219,7 +220,7 @@ export class City {
   reach() {
     const R = this.roads, T = this.fireT = new Float64Array(R.nodes.length).fill(1e9), Q = [];
     const put = (n, t) => { if (t < T[n]) { T[n] = t; Q.push(n); } };
-    for (const l of this.fac) if (FAC[l.f].fire && this.connected(l)) { const e = R.edges[l.e]; put(e.b, (e.len - l.s) / this.rush(e, 0)); put(e.a, l.s / this.rush(e, 1)); }
+    for (const l of this.run) if (FAC[l.f].fire && this.connected(l)) { const e = R.edges[l.e]; put(e.b, (e.len - l.s) / this.rush(e, 0)); put(e.a, l.s / this.rush(e, 1)); }
     for (let i = 0; i < Q.length && i < 60000; i++) { const n = Q[i], t = T[n]; for (const k of R.nodes[n].edges) { const e = R.edges[k], d = e.a === n ? 0 : 1; put(d ? e.a : e.b, t + e.len / this.rush(e, d) + 0.6); } }
     const max = (FIRE_H - 2) * HOUR_SEC;
     for (const l of this.lots.list) if (l.b && l.zone !== 4) { const e = R.edges[l.e]; l.b.far = !e || Math.min(T[e.a] + l.s / this.rush(e, 0), T[e.b] + (e.len - l.s) / this.rush(e, 1)) > max; }
@@ -237,10 +238,10 @@ export class City {
   }
   ignite(l, quiet) {
     const b = l.b; b.fire = FIRE_H; this.lots.version++;
-    const t = this.send('fire', l, this.fac.filter(f => FAC[f.f].fire && this.connected(f)));
+    const t = this.send('fire', l, this.run.filter(f => FAC[f.f].fire && this.connected(f)));
     b.help = t == null ? 99 : Math.ceil(t / HOUR_SEC) + 1;
     if (quiet) return;
-    if (t == null) this.say('火事だ！でも、消防署がないよ…', l, 'bad', 0);
+    if (t == null) this.say(this.fac.some(f => FAC[f.f].fire) ? '火事だ！でも、消防署から行けないよ…' : '火事だ！でも、消防署がないよ…', l, 'bad', 0);
     else this.say(b.help > FIRE_H ? '火事だ！消防車が遠くて、間に合わないかも' : '火事だ！消防車がむかっているよ', l, 'bad', 0);
   }
   fires() {
@@ -257,7 +258,7 @@ export class City {
     for (let i = 0; i < 12; i++) { const l = L[Math.floor(Math.random() * L.length)]; if (l.b && l.zone !== 4 && l.b.build >= 1 && !l.b.fire && (i > 5 || l.b.vac || Math.random() < 0.5)) { this.ignite(l); return; } }
   }
   /** 交番や警察署に守られているか（0〜1） */
-  cover(l) { let v = 0; for (const f of this.fac) { const F = FAC[f.f]; if (F.safe) { const d = Math.hypot(f.x - l.x, f.z - l.z); if (d < F.r && this.connected(f)) v = Math.max(v, 1 - d / F.r * 0.5); } } return v; }
+  cover(l) { let v = 0; for (const f of this.run) { const F = FAC[f.f]; if (F.safe) { const d = Math.hypot(f.x - l.x, f.z - l.z); if (d < F.r && this.connected(f)) v = Math.max(v, 1 - d / F.r * 0.5); } } return v; }
   /** どろぼうの心配（0〜1くらい） */
   risk(l, cover) { return this.calm ? 0 : clamp((this.pop - FIRE_POP) / 3500, 0, 1) * (1 - cover) * (0.5 + this.jobless * 2.5 + Math.min(0.5, this.vacMap[cell(l.x, l.z)] * 0.1)); }
   crime() {
@@ -266,7 +267,7 @@ export class City {
     for (let i = 0; i < 10; i++) {
       const l = L[Math.floor(Math.random() * L.length)], b = l.b; if (!b || l.zone > 2 || b.vac || b.build < 1) continue;
       const c = this.cover(l); if (Math.random() > 0.15 + this.risk(l, c)) continue;
-      const t = this.send('police', l, this.fac.filter(f => FAC[f.f].safe && this.connected(f)));
+      const t = this.send('police', l, this.run.filter(f => FAC[f.f].safe && this.connected(f)));
       if (t != null && c > 0.35) this.say('どろぼうを、おまわりさんがつかまえました！', l, 'good', 40, 'caught');
       else { b.sat = Math.max(0, b.sat - 14); this.say(l.zone === 2 ? 'お店の物がぬすまれた！近くに交番がほしいな' : '自転車がぬすまれた！近くに交番がほしいな', l, 'bad', 40, 'theft'); }
       return;
@@ -275,9 +276,10 @@ export class City {
 
   /** たまに、発電所や水の施設がこわれる */
   trouble() {
+    for (const l of this.fac) if (l.b.move > 0) { l.b.move--; this.lots.version++; if (!l.b.move) this.say(FAC[l.f].name + 'の移設が終わって、動きはじめました！', l, 'good', 0); }
     for (const l of this.fac) if (l.b.broken > 0 && --l.b.broken === 0) { this.lots.version++; this.say(FAC[l.f].name + 'が直りました！', l, 'good', 0); }
     if (this.hour !== 3 || this.pop < 1500 || Math.random() > 0.06) return;
-    const L = this.fac.filter(l => (FAC[l.f].power || FAC[l.f].water) && !l.b.broken);
+    const L = this.fac.filter(l => (FAC[l.f].power || FAC[l.f].water) && running(l));
     if (!L.length) return;
     const l = L[Math.floor(Math.random() * L.length)];
     l.b.broken = 12; this.lots.version++;
