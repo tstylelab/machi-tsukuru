@@ -10,12 +10,12 @@ const PAINT = [0xf2f2ee, 0xf2f2ee, 0xd9dcdf, 0x2b2e33, 0x2b2e33, 0x8b9197, 0xb53
 export class Traffic {
   constructor(roads, lots) {
     this.roads = roads; this.lots = lots;
-    this.cars = []; this.walkers = [];
+    this.cars = []; this.walkers = []; this.special = []; this.transit = null;
     this.max = 380; this.maxWalk = 120; this.goal = 0;
     this.time = 0; this.nextId = 1; this.arrived = 0;
   }
   reset() {
-    this.cars = []; this.walkers = [];
+    this.cars = []; this.walkers = []; this.special = [];
     for (const e of this.roads.liveEdges()) { e.q = [[[], []], [[], []]]; e.pend = [[0, 0], [0, 0]]; }
   }
 
@@ -59,9 +59,10 @@ export class Traffic {
   }
 
   spawn(kind, from, to, route) {
-    if (this.cars.length >= this.goal) return;
+    if (this.cars.length >= this.goal && kind !== 'dust') return;
+    if (kind === 'dust' && this.cars.filter(c => c.kind === 'dust').length >= 6) return;
     const st = route.steps[0], e = this.roads.edges[st.e];
-    const len = kind === 'truck' ? TRUCK_LEN : CAR_LEN;
+    const len = kind === 'truck' || kind === 'dust' ? TRUCK_LEN : CAR_LEN;
     const { a, L } = this.span(e, st.dir);
     let s = from.outside ? a : (st.dir ? e.len - from.s : from.s);
     s = Math.max(a, Math.min(s, L - 0.5));
@@ -75,12 +76,37 @@ export class Traffic {
     const end = to.outside ? le.len : Math.max(sp.a + 0.5, Math.min(last.dir ? le.len - to.s : to.s, sp.L));
     const c = {
       id: this.nextId++, kind, from, to, path: route.steps, i: 0, s, v: 0, lane, end, len, jn: null, wait: 0,
-      color: kind === 'truck' ? [0xf5f5f0, 0x3f79b5, 0xd8d3c4][this.nextId % 3] : PAINT[Math.floor(Math.random() * PAINT.length)],
+      color: kind === 'dust' ? 0x4fa8c9 : kind === 'truck' ? [0xf5f5f0, 0x3f79b5, 0xd8d3c4][this.nextId % 3] : PAINT[Math.floor(Math.random() * PAINT.length)],
       name: NAMES[Math.floor(Math.random() * NAMES.length)], x: 0, z: 0, dx: 1, dz: 0,
     };
     this.place(e, st.dir, s, ROAD[e.type].lanes[lane], c);
     q.splice(i, 0, c);
     this.cars.push(c);
+  }
+
+  /** バスを1台走らせる。始めのバス停に、すきまがない時は false */
+  addBus(l) {
+    const st = l.steps[0], e = this.roads.edges[st.e], S = l.stops[0]; if (!e) return false;
+    const { a, L } = this.span(e, st.dir), s = Math.max(a, Math.min(st.dir ? e.len - S.s : S.s, L - 0.5)), lane = this.pickLane(l.steps, 0), q = e.q[st.dir][lane], len = 9;
+    let i = 0; while (i < q.length && q[i].s > s) i++;
+    if ((i > 0 && q[i - 1].s - s < len + 4) || (i < q.length && s - q[i].s < len + 6)) return false;
+    const le = this.roads.edges[l.steps[l.steps.length - 1].e], ls = this.span(le, l.steps[l.steps.length - 1].dir), end = l.stopAt[l.stopAt.length - 1].s;
+    const c = { id: this.nextId++, kind: 'bus', line: l, stopAt: l.stopAt, k: 1, hold: 0, from: S, to: S, path: l.steps, i: 0, s, v: 0, lane, end: Math.max(ls.a + 0.5, Math.min(end, ls.L)), len, jn: null, wait: 0, color: 0xffffff, name: l.name, x: 0, z: 0, dx: 1, dz: 0 };
+    this.place(e, st.dir, s, ROAD[e.type].lanes[lane], c); q.splice(i, 0, c); this.cars.push(c); return true;
+  }
+  /** 路線ごとに、決めた台数のバスを、間をあけて走らせる */
+  tuneBuses(dt) {
+    if (!this.transit) return;
+    const n = new Map(); for (const c of this.cars) if (c.kind === 'bus') { if (!this.transit.lines.includes(c.line) || c.line.off) c.stop = true; else { const v = (n.get(c.line) || 0) + 1; n.set(c.line, v); if (v > c.line.n) c.stop = true; } }
+    if (this.cars.some(c => c.stop)) { for (const e of this.roads.liveEdges()) for (const d of e.q) for (let k = 0; k < 2; k++) if (d[k].some(c => c.stop && !c.jn)) d[k] = d[k].filter(c => !c.stop); this.cars = this.cars.filter(c => { if (c.stop && !c.jn) { c.gone = true; return false; } return true; }); }
+    for (const l of this.transit.lines) if (l.kind === 'bus' && !l.off) { l.gapT = (l.gapT || 0) - dt; if ((n.get(l) || 0) < l.n && l.gapT <= 0 && this.addBus(l)) l.gapT = l.cycle / l.n * 0.8; }
+  }
+  /** 消防車・パトカー。サイレンを鳴らして、道のまん中を進む */
+  send(kind, from, to, route, T) {
+    const pts = []; route.steps.forEach((st, i) => { const e = this.roads.edges[st.e], n = route.steps.length, S = d => (st.dir ? e.len - d : d); const a = i ? 0 : S(from.s), b = i === n - 1 ? S(to.s) : e.len; for (let s = a; ; s = Math.min(b, s + 6)) { const p = pointAt(e, S(s)); pts.push({ x: p.x, z: p.z }); if (s >= b) break; } });
+    const P = pts.filter((p, i) => !i || Math.hypot(p.x - pts[i - 1].x, p.z - pts[i - 1].z) > 0.05); if (P.length < 2) return;
+    const cum = [0]; for (let i = 1; i < P.length; i++) cum.push(cum[i - 1] + Math.hypot(P[i].x - P[i - 1].x, P[i].z - P[i - 1].z));
+    this.special.push({ kind, poly: { pts: P, cum, len: cum[cum.length - 1] }, t: 0, T: Math.max(1, T), x: P[0].x, z: P[0].z, dx: 1, dz: 0 }); if (this.special.length > 12) this.special.shift();
   }
 
   /** 右に曲がる前は中央よりの車線、左に曲がる前は歩道よりの車線 */
@@ -120,6 +146,11 @@ export class Traffic {
           const rest = L - c.s;
           if (rest < 40 && !(this.green(node, e.id) && this.hasRoom(nx, c.len)) && c.wait < 25) room = Math.min(room, rest - 0.6);
         }
+        if (c.stopAt) { // バス停で止まって、お客さんを乗せる
+          const b = c.stopAt[c.k];
+          if (b && b.i === c.i && c.k < c.stopAt.length - 1) { const d = Math.min(b.s, L - 0.7) - c.s; if (d < -3) c.k++; else { if (d < 0.7) { c.hold += dt; c.wait = 0; if (c.hold > 4) { c.hold = 0; c.k++; } } if (c.stopAt[c.k] === b) room = Math.min(room, Math.max(0, d)); } }
+          else if (b && b.i < c.i) c.k++;
+        }
         const v = room <= 0 ? 0 : Math.min(vmax, Math.sqrt(2 * BRAKE * room));
         c.v = v > c.v ? Math.min(v, c.v + ACC * dt) : Math.max(v, c.v - BRAKE * 2.2 * dt);
         c.wait = c.v < 0.3 ? c.wait + dt : 0;
@@ -155,6 +186,9 @@ export class Traffic {
     }
     if (gone) this.cars = this.cars.filter(c => !c.gone);
     this.walk(dt);
+    for (const p of this.special) { p.t += dt; pointAt(p.poly, p.poly.len * Math.min(1, p.t / p.T), p); }
+    if (this.special.some(p => p.t > p.T + 12)) this.special = this.special.filter(p => p.t <= p.T + 12);
+    if (this.transit) this.transit.step(dt);
   }
 
   hasRoom(nx, len) {

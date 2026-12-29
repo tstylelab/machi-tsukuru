@@ -6,6 +6,7 @@ import { Traffic } from './traffic.js';
 import { View } from './render.js';
 import { Land } from './land.js';
 import { ground, setCuts } from './terrain.js';
+import { Transit } from './transit.js';
 import { UI } from './ui.js';
 import * as store from './save.js';
 
@@ -27,6 +28,9 @@ function fresh() {
   const o = W.traffic; W.traffic = new Traffic(R, W.lots);
   if (o) { W.traffic.max = o.max; W.traffic.maxWalk = o.maxWalk; }
   W.city.onTrip = (k, p, q, r) => W.traffic.spawn(k, p, q, r);
+  W.transit = W.city.transit = W.traffic.transit = W.lots.transit = new Transit(R, W.lots);
+  W.city.onSend = (k, p, q, r, t) => W.traffic.send(k, p, q, r, t);
+  W.transit.onLost = l => ui.toast(`バス停が足りなくなって、「${l.name}」がなくなりました`, 4000);
 }
 fresh();
 const ui = W.ui = new UI(W);
@@ -38,7 +42,7 @@ W.start = (slot, data, name) => {
   if (data) store.unpack(W, data); else { W.city.name = name; Object.assign(W.view.want, { x: -640, z: 10, dist: 480, yaw: 0, tilt: 0 }); }
   W.traffic.reset();
   W.speed = 1; W.playing = true;
-  seen.road = seen.lot = seen.nature = seen.land = -1; month = -1;
+  seen.road = seen.lot = seen.nature = seen.land = seen.transit = -1; month = -1;
   ui.begin();
   store.save(W, slot);
 };
@@ -48,14 +52,14 @@ W.mark = () => { W.past.push(JSON.stringify(store.pack(W))); if (W.past.length >
 W.undo = () => {
   const d = W.past.pop(); if (!d) return false;
   const cam = { ...W.view.want }, air = W.city.air.slice(); store.unpack(W, JSON.parse(d)); W.city.air = air; Object.assign(W.view.want, cam); Object.assign(W.view.cam, cam);
-  W.traffic.reset(); seen.road = seen.lot = seen.nature = seen.land = -1;
+  W.traffic.reset(); seen.road = seen.lot = seen.nature = seen.land = seen.transit = -1;
   return true;
 };
 W.saveNow = () => (W.playing ? store.save(W, W.slot) : false);
 /** 道や土地を変えたあとに必ず呼ぶ */
-W.roadsChanged = () => { const lost = W.lots.sync(); W.traffic.roadsChanged(); W.city.scan(); return lost; };
+W.roadsChanged = () => { const lost = W.lots.sync(); W.traffic.roadsChanged(); W.transit.roadsChanged(); W.city.scan(); return lost; };
 
-const seen = { road: -1, lot: -1, nature: -1, land: -1, built: 0, ground: ground.version };
+const seen = { road: -1, lot: -1, nature: -1, land: -1, built: 0, transit: -1, ground: ground.version };
 let month = -1, last = performance.now(), slowT = 0, alive = 0, lotT = 0, natureT = 0, heatT = 0, saveT = 0;
 const perf = { n: 0, t: 0, bad: 0, good: 0 };
 
@@ -101,17 +105,18 @@ W.step = (dt, now = performance.now()) => {
   const go = W.playing && W.speed ? dt * W.speed : 0;
   if (go) { city.advance(go); tr.update(go); }
   slowT += dt;
-  if (slowT > 0.25) { slowT = 0; tr.tuneCars(); tr.tuneWalkers(city.pop, city.hour); ui.refresh(); }
+  if (slowT > 0.25) { slowT = 0; tr.tuneCars(); if (go) tr.tuneBuses(0.25 * W.speed); tr.tuneWalkers(city.pop, city.hour); ui.refresh(); }
   if (seen.ground !== ground.version) { seen.ground = ground.version; view.updateTerrain(); seen.nature = seen.land = -1; natureT = 0; }
   if (seen.road !== roads.version) { seen.road = roads.version; view.setRoads(roads); seen.nature = -1; }
+  if (seen.transit !== W.transit.version) { seen.transit = W.transit.version; view.setRails(W.transit, roads); seen.nature = -1; }
   if (seen.lot !== lots.version && now - lotT > 90) {
     seen.lot = lots.version; lotT = now; view.setLots(lots);
     const built = city.count[1] + city.count[2] + city.count[3] + city.count[4];
     if (built !== seen.built || seen.nature < 0) { seen.built = built; seen.nature = 0; }
   }
-  if (seen.nature <= 0 && now - natureT > 600) { seen.nature = 1; natureT = now; view.placeNature(roads, lots); }
+  if (seen.nature <= 0 && now - natureT > 600) { seen.nature = 1; natureT = now; view.placeNature(roads, lots, W.transit); }
   if (seen.land !== roads.land.version || seen.landMode !== view.landMode) { seen.land = roads.land.version; seen.landMode = view.landMode; view.setLand(roads.land, view.landMode); }
-  if (now - heatT > 1200) { heatT = now; if (view.heat) view.setHeat(true); if (view.layer === 'air') view.setAir(city.air); }
+  if (now - heatT > 1200) { heatT = now; if (view.heat) view.setHeat(true); if (view.layer === 'air') view.setAir(city.air); if (view.layer === 'trash' || view.layer === 'safe') lots.version++; }
   if (go) alive += go;
   if (month !== city.month) { month = city.month; view.season(month); }
   saveT += dt;

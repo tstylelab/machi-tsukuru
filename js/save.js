@@ -14,11 +14,12 @@ export function pack(W) {
     const a = [r1(l.x), r1(l.z), Math.round(l.dx * 1e4) / 1e4, Math.round(l.dz * 1e4) / 1e4, l.zone];
     if (l.zone === 4) a.push(l.f, l.b.seed, l.b.broken);
     else if (l.b) a.push(l.b.lv, r1(l.b.occ), r1(l.b.sat), l.b.age, r1(l.b.build), l.b.seed, r1(l.b.late), r1(l.b.min));
+    if (l.zone !== 4 && l.b && (l.b.trash || l.b.vac || l.b.fire)) a.push(Math.round(l.b.trash), l.b.vac ? 1 : 0, l.b.fire, Math.min(99, l.b.help));
     return a;
   });
   return {
-    app: 'machi', v: 2, at: Date.now(), nodes, edges, lots,
-    city: { name: C.name, money: Math.round(C.money), loan: C.loan, tax: C.tax, month: C.month, hour: C.hour, best: C.best, goal: C.goal, last: C.last, pop: C.pop, clean: C.clean, grace: C.grace, areas: C.areas.map(a => ({ name: a.name, x: r1(a.x), z: r1(a.z) })), land: R.land.list(), cuts: [...ground.cuts] },
+    app: 'machi', v: 3, at: Date.now(), nodes, edges, lots,
+    city: { name: C.name, money: Math.round(C.money), loan: C.loan, tax: C.tax, month: C.month, hour: C.hour, best: C.best, goal: C.goal, last: C.last, pop: C.pop, clean: C.clean, grace: C.grace, grace2: C.grace2, transit: W.transit.pack(), areas: C.areas.map(a => ({ name: a.name, x: r1(a.x), z: r1(a.z) })), land: R.land.list(), cuts: [...ground.cuts] },
     cam: { ...W.view.want },
   };
 }
@@ -48,7 +49,8 @@ export function unpack(W, d) {
     if (fac && l.zone) { l.f = a[5]; l.b = newBuilding(0); l.b.build = 1; l.b.seed = num(a[6], 0, 997, 1) | 0; l.b.broken = num(a[7], 0, 24, 0) | 0; }
     else if (l.zone && a.length > 5) {
       l.b = newBuilding(num(a[5], 0, l.zone === 3 ? 2 : 3, 0) | 0);
-      l.b.occ = num(a[6], 0, 300, 0); l.b.sat = num(a[7], 0, 100, 60); l.b.age = num(a[8], 0, 1e9, 0); l.b.build = num(a[9], 0, 1, 1); l.b.seed = num(a[10], 0, 997, 1) | 0; l.b.late = num(a[11], 1, 20, 1); l.b.min = num(a[12], 0, 999, 0);
+      l.b.occ = num(a[6], 0, 300, 0); l.b.sat = num(a[7], 0, 100, 60); l.b.age = num(a[8], 0, 1e9, 0); l.b.build = num(a[9], 0, 1, 1); l.b.seed = num(a[10], 0, 997, 1) | 0; l.b.late = num(a[11], 0, 20, 1); l.b.min = num(a[12], 0, 999, 0);
+      l.b.trash = num(a[13], 0, 100, 0); l.b.vac = !!a[14] && l.zone < 3; l.b.fire = num(a[15], 0, 20, 0) | 0; l.b.help = num(a[16], 0, 99, 99) | 0;
     }
     L._put(l);
   }
@@ -69,8 +71,10 @@ export function unpack(W, d) {
   C.tax = { home: num(tax.home, 0, 30, 9), shop: num(tax.shop, 0, 30, 9), factory: num(tax.factory, 0, 30, 9) };
   C.month = num(c.month, 0, 1e6, 0) | 0; C.hour = num(c.hour, 0, 23, 7) | 0; C.best = num(c.best, 0, 1e7, 0); C.goal = num(c.goal, 1, 9, 1) | 0; C.last = c.last || null;
   C.clean = !!c.clean; C.grace = d.v >= 2 ? num(c.grace, 0, 1e6, 0) : C.month + 12;
+  C.grace2 = d.v >= 3 ? num(c.grace2, 0, 1e6, 0) : C.month + 12;
   C.areas = (Array.isArray(c.areas) ? c.areas : []).filter(a => a && typeof a === 'object').slice(0, 30).map(a => ({ name: String(a.name || '').slice(0, 10) || '地区', x: num(a.x, -1000, 1000, 0), z: num(a.z, -1000, 1000, 0) }));
   C.air.fill(0);
+  W.transit.unpack(c.transit); L.railV = W.transit.version;
   C.scan();
   if (d.cam) for (const k of ['x', 'z', 'dist', 'yaw', 'tilt']) if (Number.isFinite(d.cam[k])) W.view.want[k] = W.view.cam[k] = d.cam[k];
 }

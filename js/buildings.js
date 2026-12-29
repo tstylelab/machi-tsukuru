@@ -6,7 +6,7 @@ export const LOT_W = 16, LOT_D = 20, SETBACK = 10; // 道の中心から土地�
 export const ZONE = { none: 0, home: 1, shop: 2, factory: 3 };
 export const ZONE_NAME = ['', '住宅', 'お店', '工場', '施設'];
 
-// 施設。power=電気、water=水（何人ぶんか）、dirty=よごれた空気、happy=まわりの家のうれしさ、r=とどく広さ(m)
+// 施設。power=電気、water=水、trash=ゴミ（何人ぶんか）、safe=どろぼうをふせぐ、dirty=よごれた空気、happy=まわりの家のうれしさ、r=とどく広さ(m)
 export const FAC = {
   wind: { name: '風力発電', kind: '電気', cost: 1.3e8, keep: 8e5, power: 700 },
   solar: { name: '太陽光発電', kind: '電気', cost: 1.8e8, keep: 6e5, power: 1000 },
@@ -14,6 +14,11 @@ export const FAC = {
   gas: { name: '大型火力発電所', kind: '電気', cost: 22e8, keep: 4.5e7, power: 36000, dirty: 30, need: 5000 },
   tower: { name: '給水塔', kind: '水', cost: 0.8e8, keep: 4e5, water: 1500 },
   plant: { name: '浄水場', kind: '水', cost: 6e8, keep: 9e6, water: 16000, wet: true },
+  dump: { name: 'ゴミ処理場', kind: 'ゴミ', cost: 0.9e8, keep: 7e5, trash: 2000, dirty: 3 },
+  burn: { name: '清掃工場', kind: 'ゴミ', cost: 7e8, keep: 1.1e7, trash: 20000, dirty: 5 },
+  engine: { name: '消防署', kind: '安全', cost: 1.2e8, keep: 2.5e6, fire: true },
+  koban: { name: '交番', kind: '安全', cost: 0.4e8, keep: 8e5, safe: 1, r: 270 },
+  police: { name: '警察署', kind: '安全', cost: 3e8, keep: 6e6, safe: 1, r: 680, need: 3000 },
   park: { name: '公園', kind: 'くらし', cost: 0.25e8, keep: 2e5, happy: 8, r: 130 },
   shrine: { name: '神社', kind: 'くらし', cost: 0.6e8, keep: 1e5, happy: 6, r: 220 },
 };
@@ -82,7 +87,7 @@ function gap(l, p, q) {
 }
 
 export class Lots {
-  constructor(roads) { this.roads = roads; this.list = []; this.hash = new Map(); this.version = 0; }
+  constructor(roads) { this.roads = roads; this.list = []; this.hash = new Map(); this.version = 0; this.transit = null; }
 
   _put(l) {
     this.list.push(l); l.alive = true;
@@ -109,10 +114,16 @@ export class Lots {
     return true;
   }
 
+  /** 線路の下になる土地か */
+  underRail(l, rails = this.transit ? this.transit.rails : []) {
+    for (const r of rails) { const P = r.poly.pts; for (let i = 1; i < P.length; i++) if (Math.abs(P[i].x - l.x) < 34 && Math.abs(P[i].z - l.z) < 34 && gap(l, P[i - 1], P[i]) < r.half[i]) return true; }
+    return false;
+  }
   /** 道が変わったあとの整理。こわれた建物の数を返す */
   sync() {
     const R = this.roads;
     let lost = 0;
+    const rails = this.railV !== (this.transit ? this.transit.version : 0); this.railV = this.transit ? this.transit.version : 0;
     const fresh = [...R.liveEdges()].filter(e => e.fresh);
     const nearFresh = l => fresh.some(e => l.x > e.x0 - 30 && l.x < e.x1 + 30 && l.z > e.z0 - 30 && l.z < e.z1 + 30);
     for (const l of this.list) {
@@ -124,6 +135,7 @@ export class Lots {
         if (r) { l.e = r.e.id; l.s = r.s; } else keep = false;
       }
       if (keep && nearFresh(l) && !this.clearOfRoads(l, SETBACK - 1.2)) keep = false;
+      if (keep && rails && this.underRail(l)) keep = false;
       if (!keep) { if (l.b) lost++; this._drop(l); }
     }
     this.list = this.list.filter(l => l.alive);
@@ -149,7 +161,7 @@ export class Lots {
   _fits(l) {
     for (const o of this.near(l.x, l.z, 28)) if (overlap(l, o)) return false;
     for (const c of [l, ...corners(l)]) if (!inMap(c.x, c.z) || !isFlat(c.x, c.z) || (this.roads.land && !this.roads.land.owned(c.x, c.z))) return false;
-    return this.clearOfRoads(l);
+    return this.clearOfRoads(l) && !this.underRail(l);
   }
 
   at(x, z) {
@@ -177,5 +189,5 @@ export class Lots {
 }
 
 export function newBuilding(lv = 0) {
-  return { lv, occ: 0, sat: 60, age: 0, build: 0, seed: Math.floor(Math.random() * 997), late: 1, min: 0, empty: 0, dark: false, dry: false, broken: 0 };
+  return { lv, occ: 0, sat: 60, age: 0, build: 0, seed: Math.floor(Math.random() * 997), late: 1, min: 0, empty: 0, dark: false, dry: false, broken: 0, trash: 0, fire: 0, help: 0, vac: false, crush: 1, far: false, open: false };
 }

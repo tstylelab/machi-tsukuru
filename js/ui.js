@@ -3,9 +3,10 @@ import { ROAD } from './roads.js';
 import { KIND, FAC, ZONE_NAME } from './buildings.js';
 import { isWater, ground, setCuts, digCheck, digVolume, blockAt, DIG, HALF } from './terrain.js';
 import { moodOf, portrait } from './people.js';
+import { TRANSIT, COLORS } from './transit.js';
 import { VERSION } from './version.js';
 
-const WHY = { tax: '住民税', jam: '道のこみぐあい', job: '仕事の少なさ', shop: 'お店の少なさ', noise: '大通りの音', power: '停電', water: '断水', air: '空気のよごれ', joy: '公園や神社' };
+const WHY = { tax: '住民税', jam: '道のこみぐあい', job: '仕事の少なさ', shop: 'お店の少なさ', noise: '大通りの音', power: '停電', water: '断水', air: '空気のよごれ', joy: '公園や神社', trash: 'たまったゴミ', crime: 'どろぼうの心配', vac: '近くの空き家', crowd: '満員のバスや電車', near: '駅やバス停の近さ' };
 import { GOALS } from './sim.js';
 import * as store from './save.js';
 
@@ -27,10 +28,13 @@ const C0 = W => W.city.scan();
 export class UI {
   constructor(W) {
     this.W = W; this.tool = 'look'; this.roadType = 0; this.curve = false; this.snap = true;
-    this.pts = new Map(); this.op = null; this.plan = null; this.bend = null; this.card = null; this.pick = new Set(); this.fac = 'wind'; this.labs = [];
+    this.pts = new Map(); this.op = null; this.plan = null; this.bend = null; this.card = null; this.pick = new Set(); this.fac = 'wind'; this.kind = '電気'; this.draft = { kind: 'bus', pts: [], link: true, bend: false }; this.labs = [];
     try { Object.assign(W, JSON.parse(localStorage.getItem('machi-set') || '{}')); } catch { /* 設定が読めない時は、はじめの設定で動かす */ }
     if (W.sound === undefined) W.sound = true;
     this.bind();
+    // 「調べる」のらんを、道具の説明のすぐ上に置く
+    const up = () => { const r = $('options').getBoundingClientRect(); if (r.height) $('hud').style.setProperty('--ob', `${Math.round(innerHeight - r.top + 8)}px`); };
+    new ResizeObserver(up).observe($('options')); addEventListener('resize', up);
   }
 
   keep() { const { sound, always } = this.W; try { localStorage.setItem('machi-set', JSON.stringify({ sound, always })); } catch { /* 保存できなくても遊べる */ } }
@@ -83,7 +87,8 @@ export class UI {
     const W = this.W, C = W.city;
     $('title').hidden = true; $('hud').hidden = false; $('voices').innerHTML = '';
     this.closeCard(); this.leaveRide(); this.setTool('look'); this.setLayer('');
-    if (C.grace > C.month) this.toast('ゲームが新しくなりました！「施設」で、電気と水を用意してね', 6000);
+    if (C.grace > C.month) this.toast('ゲームが新しくなりました！「施設」で、電気・水・ゴミ集め・消防を用意してね', 7000);
+    else if (C.calm) this.toast('ゲームが新しくなりました！1年のうちに「施設」でゴミ処理場と消防署を建ててね', 7000);
     C.onSay = (t, at, tone) => this.voice(t, at, tone);
     C.onGoal = g => { this.toast(`人口${g.pop.toLocaleString()}人！「${g.rank}」になりました`, 4500); this.beep('good'); };
     this.setSpeed(1); this.refresh();
@@ -124,6 +129,7 @@ export class UI {
     this.tool = t; this.cancelOp(); this.bend = null; this.closeCard();
     for (const b of $('tools').querySelectorAll('[data-t]')) b.classList.toggle('on', b.dataset.t === t);
     const z = !!ZONES[t] || t === 'break' || t === 'fac';
+    this.draft.pts = []; this.draft.plan = null; if (this.W.transit) this.W.view.setLines(t === 'transit' || this.W.view.layer === 'line');
     this.W.view.landMode = t === 'land'; this.labKey = ''; this.pick.clear(); this.digShow();
     if (t === 'land' && this.W.playing) this.W.view.want.dist = Math.max(this.W.view.want.dist, 1000);
     if (this.W.view.zoneMode !== z) { this.W.view.zoneMode = z; if (this.W.lots) this.W.lots.version++; }
@@ -155,9 +161,11 @@ export class UI {
       if (n) { $('dNo').onclick = () => { this.pick.clear(); this.digShow(); this.options(); }; $('dOk').onclick = () => this.dig(); }
     }
     else if (t === 'name') o.innerHTML = '<span>名前をつけたい場所をタップしてね</span>';
+    else if (t === 'transit') this.transitOptions(o);
     else if (t === 'fac') {
-      const pop = this.W.city.pop;
-      o.innerHTML = `<div class="facs">${Object.entries(FAC).map(([k, F]) => `<button data-f="${k}" class="${k === this.fac ? 'on' : ''}">${F.name}${F.need > pop ? '🔒' : ''}<small>${yen(F.cost)}・毎月${yen(F.keep)}</small><small>${F.power ? `電気 ${F.power.toLocaleString()}人ぶん` : F.water ? `水 ${F.water.toLocaleString()}人ぶん` : 'まわりの家がうれしい'}${F.dirty ? '・けむり' : ''}${F.wet ? '・川か海の近く' : ''}</small></button>`).join('')}</div>`;
+      const pop = this.W.city.pop, kinds = [...new Set(Object.values(FAC).map(F => F.kind))];
+      o.innerHTML = `<div class="seg">${kinds.map(k => `<button data-kind="${k}" class="${k === this.kind ? 'on' : ''}">${k}</button>`).join('')}</div><div class="facs">${Object.entries(FAC).filter(([, F]) => F.kind === this.kind).map(([k, F]) => `<button data-f="${k}" class="${k === this.fac ? 'on' : ''}">${F.name}${F.need > pop ? '🔒' : ''}<small>${yen(F.cost)}・毎月${yen(F.keep)}</small><small>${F.power ? `電気 ${F.power.toLocaleString()}人ぶん` : F.water ? `水 ${F.water.toLocaleString()}人ぶん` : F.trash ? `ゴミ ${F.trash.toLocaleString()}人ぶん` : F.fire ? '火事の時に消防車が出る' : F.safe ? `${F.r}mまで見守る` : 'まわりの家がうれしい'}${F.dirty ? '・けむり' : ''}${F.wet ? '・川か海の近く' : ''}</small></button>`).join('')}</div>`;
+      for (const b of o.querySelectorAll('[data-kind]')) b.onclick = () => { this.kind = b.dataset.kind; this.fac = Object.keys(FAC).find(k => FAC[k].kind === this.kind); this.options(); };
       for (const b of o.querySelectorAll('[data-f]')) b.onclick = () => { this.fac = b.dataset.f; for (const c of b.parentNode.children) c.classList.toggle('on', c === b); };
     }
     else if (t === 'break') o.innerHTML = '<span>道や建物をタップでこわす。なぞると区画を消せるよ</span>';
@@ -340,6 +348,7 @@ export class UI {
     }
     if (this.tool === 'break') return this.breakAt(g);
     if (this.tool === 'fac') return this.placeFac(g);
+    if (this.tool === 'transit') return this.tapTransit(g, x, y);
     if (this.tool === 'land') return this.buyLand(W.roads.land.index(g.x, g.z), g);
     if (this.tool === 'name') return this.nameArea(g);
     if (this.tool !== 'look') return;
@@ -347,6 +356,7 @@ export class UI {
     let best = null, bd = 30;
     if (V.cam.dist < 320) for (const p of W.traffic.walkers) { const s = V.screen(p.x, 1, p.z), d = Math.hypot(s.x - x, s.y - y); if (s.ok && d < Math.max(24, Math.min(bd, 900 / V.cam.dist)) && d < bd) { bd = d; best = p; } }
     if (best) return this.showWalker(best);
+    const line = this.lineAt(x, y); if (line) return this.showLine(line);
     if (V.cam.dist < 700) for (const c of W.traffic.cars) { const s = V.screen(c.x, 1, c.z), d = Math.hypot(s.x - x, s.y - y); if (s.ok && d < bd) { bd = d; best = c; } }
     if (best) return this.showCar(best);
     const hit = this.pickBuilding(x, y) || W.lots.at(g.x, g.z), e = W.roads.nearestEdge(g.x, g.z, 9);
@@ -381,6 +391,75 @@ export class UI {
     W.mark(); C.money -= cost; setCuts([...ground.cuts, ...this.pick]); this.pick.clear();
     for (const e of W.roads.liveEdges()) e.fresh = true;
     W.roadsChanged(); this.digShow(); this.options(); this.beep('buy'); this.toast('山を開拓しました！道を引いて、街を広げよう'); this.refresh();
+  }
+  // ---------- バスと電車 ----------
+  transitOptions(o) {
+    const D = this.draft, W = this.W, T = TRANSIT[D.kind], P = D.plan, n = D.pts.filter(p => p.st).length, rail = D.kind === 'rail', seg = (k, a) => `<div class="seg" data-k="${k}">${a.map(([v, t]) => `<button data-v="${v}" class="${String(D[k]) === String(v) ? 'on' : ''}">${t}</button>`).join('')}</div>`;
+    let h = D.pts.length ? '' : seg('kind', [['bus', 'バス'], ['rail', '電車']]);
+    if (rail) h += seg('bend', [[false, '駅を置く'], [true, '線路を曲げる']]) + seg('link', [[true, 'となり町とつなぐ'], [false, 'つながない']]);
+    if (!D.pts.length) h += `<span class="wide">${rail ? `駅にしたい場所を、順番にタップしてね（人口${T.need.toLocaleString()}人から）` : '道の上を順番にタップして、バス停を置こう'}</span>`;
+    else h += `<span>${rail ? '駅' : 'バス停'}${n}こ・${yen(P ? P.cost : 0)}</span><button class="btn" id="tB">1つもどす</button><button class="btn" id="tN">やめる</button><button class="btn main" id="tO" ${P && P.ok ? '' : 'disabled'}>できあがり</button>`;
+    if (!D.pts.length && W.transit.lines.length) h += `<div class="facs lines">${W.transit.lines.map(l => `<button data-line="${l.id}"><i style="background:#${COLORS[l.c][1].toString(16).padStart(6, '0')}"></i>${esc(l.name)}</button>`).join('')}</div>`;
+    o.innerHTML = h;
+    for (const s of o.querySelectorAll('.seg')) for (const b of s.children) b.onclick = () => { const v = b.dataset.v, k = s.dataset.k; D[k] = k === 'kind' ? v : v === 'true'; if (k === 'kind' && v === 'rail' && W.city.best < T.need && W.city.best < TRANSIT.rail.need) this.toast(`電車は、人口が${TRANSIT.rail.need.toLocaleString()}人になると作れるよ`); this.planTransit(); };
+    for (const b of o.querySelectorAll('[data-line]')) b.onclick = () => { const l = W.transit.lines.find(k => k.id === +b.dataset.line); if (l) this.showLine(l); };
+    if ($('tB')) { $('tB').onclick = () => { D.pts.pop(); this.planTransit(); }; $('tN').onclick = () => { D.pts = []; this.planTransit(); }; $('tO').onclick = () => this.buildTransit(); }
+  }
+  planTransit() {
+    const D = this.draft, X = this.W.transit; D.plan = null;
+    if (D.pts.length) { if (D.kind === 'bus') D.plan = X.busPlan(D.pts); else { const k = D.link ? X.link(D.pts) : { pts: D.pts, side: '' }; D.plan = X.railPlan(k.pts, k.side); } }
+    this.W.view.setLines(true, D.plan); this.options(); return D.plan;
+  }
+  tapTransit(g, x, y) {
+    const D = this.draft, W = this.W, X = W.transit, T = TRANSIT[D.kind], last = D.pts[D.pts.length - 1];
+    if (!D.pts.length) { const l = this.lineAt(x, y); if (l) return this.showLine(l); if (X.lines.length >= 12) return this.no('路線は12本までだよ'); }
+    this.closeCard();
+    const far = d => !last || Math.hypot(last.x - g.x, last.z - g.z) >= d;
+    if (D.kind === 'bus') {
+      const r = W.roads.nearestEdge(g.x, g.z, 14); if (!r || r.e.fixed) return this.no('道の上をタップしてね');
+      if (!far(50)) return this.no('前のバス停から、もう少しはなしてね'); if (D.pts.length >= 14) return this.no('バス停は14こまでだよ');
+      D.pts.push({ x: r.x, z: r.z, st: true });
+    } else {
+      if (W.city.best < T.need) return this.no(`電車は、人口が${T.need.toLocaleString()}人になると作れるよ`);
+      const why = D.bend ? (Math.abs(g.x) > 1000 || Math.abs(g.z) > 1000 ? 'ここは街の外だよ' : '') : X.stationCheck(g.x, g.z); if (why) return this.no(why);
+      if (D.pts.length >= 24) return this.no('これ以上は、のばせないよ');
+      if (!D.bend && D.pts.some(p => p.st && Math.hypot(p.x - g.x, p.z - g.z) < 150)) return this.no('駅と駅は、150m以上はなしてね'); if (!far(60)) return this.no('もう少しはなしてね');
+      D.pts.push({ x: g.x, z: g.z, st: !D.bend });
+    }
+    const P = this.planTransit();
+    if (!P.ok && (P.bend || /つながって|ほかの線路/.test(P.reason)) && D.pts.length > 1) { D.pts.pop(); this.planTransit(); return this.no(P.reason); }
+    this.beep('tap'); if (!P.ok && P.stops.length > 1) this.toast(P.reason);
+  }
+  buildTransit() {
+    const D = this.draft, W = this.W, C = W.city;
+    while (D.pts.length && !D.pts[D.pts.length - 1].st) D.pts.pop();
+    while (D.pts.length && !D.pts[0].st) D.pts.shift();
+    const P = this.planTransit(); if (!P || !P.ok) return this.no(P ? P.reason : '駅やバス停を置いてね');
+    if (P.cost > C.money) return this.no(`お金が足りません（${yen(P.cost)}かかります）`);
+    const lost = P.kind === 'rail' ? W.lots.list.filter(l => l.b && W.lots.underRail(l, [P])).length : 0;
+    const go = () => { W.mark(); C.money -= P.cost; const l = W.transit.add(P); W.roadsChanged(); this.beep('good'); this.setTool('look'); this.toast(`「${l.name}」が開通しました！`, 4000); this.showLine(l); this.refresh(); };
+    return lost ? this.confirm('線路を作りますか？', `線路や駅の場所にある建物${lost}けんが、なくなります。ねだんは${yen(P.cost)}です。`, '作る', go) : go();
+  }
+  /** タップした所の、駅・バス停・電車 */
+  lineAt(x, y) {
+    const V = this.W.view, X = this.W.transit; let best = null, bd = 34; if (V.cam.dist > 1100) return null;
+    const see = (l, a, h, b, k) => { const s = V.screen(a, h, b), d = Math.hypot(s.x - x, s.y - y) * k; if (s.ok && d < bd) { bd = d; best = l; } };
+    for (const l of X.lines) { const rail = l.kind === 'rail'; for (const s of l.stops) if (!s.out) see(l, s.x, rail ? l.y + 3 : 2, s.z, rail ? 0.8 : 1.4); if (rail) for (const t of l.trains) for (let j = 0; j < l.cars; j++) { const p = X.carAt(t, j, {}); see(l, p.x, p.y + 1.5, p.z, 1.1); } }
+    return best;
+  }
+  showLine(l) {
+    const W = this.W, C = W.city, X = W.transit, T = TRANSIT[l.kind], rail = l.kind === 'rail', v = l.peak, word = v < 0.8 ? 'ゆったり' : v < 1.2 ? 'ふつう' : v < 1.6 ? 'こんでいる' : 'ぎゅうぎゅう！', most = rail ? Math.max(1, Math.min(T.max, Math.floor(l.poly.len * 2 / (l.cars * 13 + 130)))) : T.max;
+    this.card = { line: l };
+    const got = (l.last ?? l.month) * T.fare, one = T.unit * (rail ? l.cars : 1);
+    this.showCard(`<h3><i class="dot" style="background:#${COLORS[l.c][1].toString(16).padStart(6, '0')}"></i>${esc(l.name)}</h3>${l.off ? '<p class="bad">道がとぎれて、お休みしています</p>' : ''}<dl><dt>先月乗った人</dt><dd>${l.last === null ? '来月わかるよ' : Math.round(l.last).toLocaleString() + '人'}</dd><dt>朝夕のこみ方</dt><dd class="${v >= 1.2 ? 'bad' : 'good'}">${word}（${Math.round(v * 100)}%）</dd><dt>${rail ? '電車' : 'バス'}の間かく</dt><dd>約${Math.max(1, Math.round(l.cycle / l.n / 10))}分</dd><dt>毎月のもうけ</dt><dd>${signed(got - X.keep([l]))}</dd></dl>
+      <div class="step"><span>${rail ? '電車' : 'バス'}の数</span><button class="btn" id="n0" ${l.n < 2 ? 'disabled' : ''}>−</button><b>${l.n}</b><button class="btn" id="n1" ${l.n >= most ? 'disabled' : ''}>＋</button></div>
+      ${rail ? `<div class="step"><span>1本の長さ</span><button class="btn" id="c0" ${l.cars < 3 ? 'disabled' : ''}>−</button><b>${l.cars}両</b><button class="btn" id="c1" ${l.cars > 5 ? 'disabled' : ''}>＋</button></div>` : ''}
+      <p>＋は${yen(one)}${rail ? `、2両のばすと${yen(l.n * 2 * T.unit)}` : ''}</p><div class="row"><button class="btn" id="lR">名前をかえる</button><button class="btn red" id="lD">なくす</button></div>`);
+    const pay = (c, fn) => { if (c > C.money) return this.no('お金が足りません'); if (c) W.mark(); C.money -= c; fn(); X.change(); this.beep('tap'); this.showLine(l); this.refresh(); };
+    $('n0').onclick = () => pay(0, () => l.n--); $('n1').onclick = () => pay(one, () => l.n++);
+    if (rail) { $('c0').onclick = () => pay(0, () => { l.cars -= 2; }); $('c1').onclick = () => pay(l.n * 2 * T.unit, () => { l.cars += 2; l.n = Math.min(l.n, Math.max(1, Math.floor(l.poly.len * 2 / (l.cars * 13 + 130)))); }); }
+    $('lR').onclick = () => { this.panel(`<h2>路線の名前をかえる</h2><input type="text" id="nm" maxlength="10" autocomplete="off" value="${esc(l.name)}"><div class="row foot"><button class="btn" data-x>やめる</button><button class="btn main" id="ok">決める</button></div>`); const go = () => { const t = $('nm').value.trim(); if (!t) return this.no('名前を入れてね'); l.name = t; this.close(); this.options(); }; $('ok').onclick = go; $('nm').onkeydown = e => { if (e.key === 'Enter' && !e.isComposing) go(); }; $('nm').focus(); };
+    $('lD').onclick = () => this.confirm(`「${l.name}」をなくしますか？`, '使ったお金はもどりません。', 'なくす', () => { W.mark(); X.remove(l); if (rail) for (const e of W.roads.liveEdges()) e.fresh = true; W.roadsChanged(); this.closeCard(); this.options(); this.refresh(); }, true);
   }
   placeFac(g) {
     const W = this.W, C = W.city, F = FAC[this.fac], l = W.lots.at(g.x, g.z);
@@ -459,10 +538,17 @@ export class UI {
     if (!b) return this.showCard(`<h3>${l.zone ? ZONE_NAME[l.zone] + 'の予定地' : '空き地'}</h3><p>${C.explain(l)}</p>`);
     if (l.zone === 4) {
       const F = FAC[l.f];
-      return this.showCard(`<h3>${F.name}</h3><dl>${F.power ? `<dt>作る電気</dt><dd>${b.broken ? 0 : F.power.toLocaleString()}人ぶん</dd>` : ''}${F.water ? `<dt>作る水</dt><dd>${b.broken ? 0 : F.water.toLocaleString()}人ぶん</dd>` : ''}<dt>毎月のお金</dt><dd>${yen(F.keep)}</dd></dl><p>${b.broken ? `こわれています。あと${b.broken}時間で直ります` : !C.connected(l) ? C.explain(l) : F.happy ? `まわり${F.r}mの家がうれしくなります` : F.dirty ? 'けむりが出ます。家から遠いほうがいいよ' : '元気に動いています'}</p>`);
+      return this.showCard(`<h3>${F.name}</h3><dl>${F.power ? `<dt>作る電気</dt><dd>${b.broken ? 0 : F.power.toLocaleString()}人ぶん</dd>` : ''}${F.trash ? `<dt>集められるゴミ</dt><dd>${F.trash.toLocaleString()}人ぶん</dd>` : ''}${F.water ? `<dt>作る水</dt><dd>${b.broken ? 0 : F.water.toLocaleString()}人ぶん</dd>` : ''}<dt>毎月のお金</dt><dd>${yen(F.keep)}</dd></dl><p>${b.broken ? `こわれています。あと${b.broken}時間で直ります` : !C.connected(l) ? C.explain(l) : F.fire ? '火事が起きると、消防車が走ります。道がこんでいると、おそくなるよ' : F.safe ? `まわり${F.r}mを、どろぼうから守ります` : F.happy ? `まわり${F.r}mの家がうれしくなります` : F.dirty ? 'けむりが出ます。家から遠いほうがいいよ' : '元気に動いています'}</p>`);
     }
     const K = KIND[l.zone][b.lv], home = l.zone === 1;
     let h = `<h3>${K.name}</h3>`;
+    if (b.vac) {
+      this.showCard(`<h3>${home ? '空き家' : 'シャッターのしまった店'}</h3><p>前は「${K.name}」でした。今はだれも${home ? '住んで' : '使って'}いません。近くの家の満足度が下がったり、どろぼうが来やすくなったりします。</p><p>街がくらしやすくなると、また${home ? '人が住みます' : 'お店が入ります'}。</p><div class="row"><button class="btn main" id="vF">きれいに直す（500万円）</button><button class="btn" id="vB">こわす</button></div>`);
+      $('vF').onclick = () => { if (C.money < 5e6) return this.no('お金が足りません'); if ((home ? C.want.home : C.want.shop) < -0.1) return this.no(home ? '今は、住みたい人が少ないみたい' : '今は、お店を出したい人が少ないみたい'); this.W.mark(); C.money -= 5e6; b.vac = false; b.empty = 0; b.sat = Math.max(b.sat, 66); b.occ = K.cap * 0.3; this.W.lots.version++; this.beep('build'); this.refresh(); };
+      $('vB').onclick = () => { this.W.mark(); l.b = null; this.W.lots.version++; C.scan(); this.beep('tap'); this.refresh(); };
+      return;
+    }
+    if (b.fire) h += `<p class="bad">火事です！${b.help > 90 ? '消防署がないので、消せません' : `消防車が着くまで、約${Math.max(1, b.help)}時間`}</p>`;
     if (b.dark || b.dry) h += `<p class="bad">${b.dark && b.dry ? '停電と断水' : b.dark ? '停電' : '断水'}しています</p>`;
     if (b.build < 1) h += `<p>工事中…… ${Math.round(b.build * 100)}%</p>`;
     else {
@@ -492,8 +578,9 @@ export class UI {
   }
   carText(c) {
     const place = p => (p.outside ? 'となり町' : p.b && p.zone ? KIND[p.zone][p.b.lv].name : '街の中');
-    return { go: `会社へ（${place(c.to)}）`, back: '家に帰るところ', shop: `買い物へ（${place(c.to)}）`, truck: `荷物を運ぶ（${place(c.to)}へ）` }[c.kind];
+    return { go: `会社へ（${place(c.to)}）`, back: '家に帰るところ', shop: `買い物へ（${place(c.to)}）`, dust: 'ゴミを集めています', bus: c.hold > 0 ? 'バス停で、お客さんを乗せています' : 'お客さんを乗せて走っています', truck: `荷物を運ぶ（${place(c.to)}へ）` }[c.kind];
   }
+  carName(c) { return c.kind === 'truck' ? 'トラック' : c.kind === 'dust' ? 'ゴミ収集車' : c.kind === 'bus' ? c.line.name : c.name + 'さんの車'; }
   /** 歩いている人：顔と今の気持ち */
   showWalker(p) {
     const V = this.W.view, m = moodOf(p.sat), b = p.home && p.home.b; let word = ['この街はくらしやすいな！', 'まあまあかな', 'こまったなあ…'][m];
@@ -508,7 +595,8 @@ export class UI {
   }
   showCar(c) {
     this.card = { car: c };
-    this.showCard(`<h3>${c.kind === 'truck' ? 'トラック' : c.name + 'さんの車'}</h3><dl><dt>行き先</dt><dd>${this.carText(c)}</dd><dt>今の速さ</dt><dd>時速${Math.round(c.v * 3.6)}km</dd></dl><div class="row"><button class="btn main" id="cRide">この車に乗る</button></div>`);
+    this.showCard(`<h3>${esc(this.carName(c))}</h3><dl><dt>${c.kind === 'bus' || c.kind === 'dust' ? '今' : '行き先'}</dt><dd>${this.carText(c)}</dd><dt>今の速さ</dt><dd>時速${Math.round(c.v * 3.6)}km</dd></dl><div class="row"><button class="btn main" id="cRide">${c.kind === 'bus' ? 'このバス' : 'この車'}に乗る</button>${c.kind === 'bus' ? '<button class="btn" id="cLine">路線を見る</button>' : ''}</div>`);
+    if ($('cLine')) $('cLine').onclick = () => this.showLine(c.line);
     $('cRide').onclick = () => this.enterRide(c);
   }
 
@@ -535,8 +623,8 @@ export class UI {
     const V = this.W.view, r = V.ride;
     if (this.W.playing && !r) this.labels();
     if (r) {
-      if (r.car.gone) { this.toast(r.car.wait > 150 ? '渋滞で動けなくて、あきらめて帰りました…' : r.car.kind === 'truck' ? '荷物がとどきました！' : `${r.car.name}さん、とうちゃく！`); this.leaveRide(); return; }
-      $('rideName').textContent = r.car.kind === 'truck' ? 'トラック' : r.car.name + 'さんの車';
+      if (r.car.gone) { this.toast(r.car.wait > 150 ? '渋滞で動けなくて、あきらめて帰りました…' : r.car.kind === 'truck' ? '荷物がとどきました！' : r.car.kind === 'bus' ? '終点に着きました！' : r.car.kind === 'dust' ? 'ゴミを集め終わりました！' : `${r.car.name}さん、とうちゃく！`); this.leaveRide(); return; }
+      $('rideName').textContent = this.carName(r.car);
       $('rideInfo').textContent = `${this.carText(r.car)}　時速${Math.round(r.car.v * 3.6)}km`;
     }
   }
@@ -546,14 +634,14 @@ export class UI {
     const C = this.W.city; if (!this.W.playing) return;
     $('cityName').textContent = C.name; $('rank').textContent = C.rank; $('pop').textContent = C.pop.toLocaleString();
     const d = C.date; $('date').textContent = `${d.year}年目 ${d.month}月 ${d.hour}時`;
-    $('money').textContent = yen(C.money); $('money').className = C.money < 0 ? 'bad' : '';
+    $('money').textContent = innerWidth < 960 && Math.abs(C.money) >= 1e10 ? `${(C.money / 1e8).toFixed(1)}億円` : yen(C.money); $('money').className = C.money < 0 ? 'bad' : '';
     const b = C.budget().total; $('flow').textContent = `月 ${signed(b)}`; $('flow').className = b < 0 ? 'bad' : 'good';
     $('sat').textContent = C.pop ? Math.round(C.sat) : '-'; $('sat').className = C.pop && C.sat < 45 ? 'bad' : '';
     [C.want.home, C.want.shop, C.want.factory].forEach((v, i) => { $('w' + (i + 1)).style.height = Math.max(0, v) * 100 + '%'; });
-    for (const [id, u] of [['uP', C.power], ['uW', C.water]]) { const v = Math.round(u.need / u.have * 100), e = $(id); e.textContent = v > 100 ? '足りない！' : v + '%'; e.className = v > 100 ? 'bad' : v > 88 ? 'warn' : 'good'; }
+    for (const [id, u] of [['uP', C.power], ['uW', C.water], ['uG', C.trash]]) { const v = Math.round(u.need / u.have * 100), e = $(id); e.textContent = v > 100 ? '足りない！' : v + '%'; e.className = v > 100 ? 'bad' : v > 88 ? 'warn' : 'good'; }
     this.goal();
     const k = this.card;
-    if (k && !$('card').matches(':active')) { if (k.area) this.showArea(k.area); else if (k.walker) { if (k.walker.gone) this.closeCard(); } else if (k.car) { if (k.car.gone) this.closeCard(); else this.showCar(k.car); } else if (k.lot) { if (k.lot.alive) this.showLot(k.lot); else this.closeCard(); } else if (k.road) { if (this.W.roads.edges[k.road.id] === k.road) this.showRoad(k.road); else this.closeCard(); } }
+    if (k && !$('card').matches(':active')) { if (k.area) this.showArea(k.area); else if (k.line) { if (this.W.transit.lines.includes(k.line)) this.showLine(k.line); else this.closeCard(); } else if (k.walker) { if (k.walker.gone) this.closeCard(); } else if (k.car) { if (k.car.gone) this.closeCard(); else this.showCar(k.car); } else if (k.lot) { if (k.lot.alive) this.showLot(k.lot); else this.closeCard(); } else if (k.road) { if (this.W.roads.edges[k.road.id] === k.road) this.showRoad(k.road); else this.closeCard(); } }
   }
   goal() {
     const { city: C, roads: R, lots: L } = this.W;
@@ -565,12 +653,14 @@ export class UI {
     else if (C.best < 100 && (n[2] < 3 || n[3] < 4)) { t = '③「お店」と「工場」の場所も決めよう'; p = (Math.min(3, n[2]) + Math.min(4, n[3])) / 7; }
     else if (C.power.need > C.power.have * 0.88) { t = '電気が足りない！「施設」で発電所を建てよう'; p = C.power.have / C.power.need; }
     else if (C.water.need > C.water.have * 0.88) { t = '水が足りない！「施設」で給水塔を建てよう'; p = C.water.have / C.water.need; }
+    else if (!C.calm && C.trash.need > C.trash.have * 0.88) { t = 'ゴミがあふれそう！「施設」でゴミ処理場を建てよう'; p = C.trash.have / C.trash.need; }
+    else if (!C.calm && C.pop > 450 && !C.fac.some(l => l.f === 'engine')) { t = '火事にそなえて、「施設」で消防署を建てよう'; p = 0; }
     else { const g = GOALS[C.goal]; if (!g) { t = '大都市になりました！どこまで育つかな？'; p = 1; } else { t = `つぎの目標：人口${g.pop.toLocaleString()}人で「${g.rank}」`; p = C.pop / g.pop; } }
     if ($('goalText').textContent !== t) $('goalText').textContent = t;
     $('goalBar').style.width = Math.max(0, Math.min(1, p)) * 100 + '%';
   }
   voice(text, at, tone) {
-    if (/停電|こわれた|水が出ない/.test(text)) this.beep('bad');
+    if (/停電|こわれた|水が出ない|火事だ/.test(text)) this.beep('bad');
     const b = document.createElement('button'); b.className = `voice ${tone}`; b.textContent = text;
     if (at) { const s = document.createElement('small'); s.textContent = 'タップして見に行く'; b.append(s); }
     b.onclick = () => { if (at && !this.W.view.ride) Object.assign(this.W.view.want, { x: at.x, z: at.z, dist: 260 }); b.remove(); };
@@ -580,11 +670,11 @@ export class UI {
   toast(t, ms = 2600) { const e = $('toast'); e.textContent = t; e.classList.add('on'); clearTimeout(this._t); this._t = setTimeout(() => e.classList.remove('on'), ms); }
   /** 調べる地図：heat=渋滞、air=空気、util=電気と水 */
   setLayer(k) {
-    const V = this.W.view; V.layer = k; V.setHeat(k === 'heat'); V.setAir(k === 'air' ? this.W.city.air : null); this.W.lots.version++;
+    const V = this.W.view; V.layer = k; V.setHeat(k === 'heat'); V.setAir(k === 'air' ? this.W.city.air : null); if (this.W.transit) V.setLines(k === 'line' || this.tool === 'transit', this.draft.plan); this.W.lots.version++;
     $('layers').hidden = !k; $('tools').querySelector('[data-a=layer]').classList.toggle('on', !!k);
     for (const b of $('layers').querySelectorAll('[data-l]')) b.classList.toggle('on', b.dataset.l === k);
     const sq = (c, t) => `<em style="background:${c}"></em>${t}`;
-    $('heatkey').innerHTML = k === 'heat' ? 'すいている<i style="background:linear-gradient(90deg,#3fa66b,#9cc04a,#f0b429,#e4572e,#9b1c31)"></i>こんでいる' : k === 'air' ? 'きれい<i style="background:linear-gradient(90deg,#fff0,#a08a50,#c83c78)"></i>よごれている' : sq('#2fae62', '足りている') + sq('#f5a11c', '停電') + sq('#3b78f0', '断水') + sq('#a01838', '両方') + sq('#8a55c0', '施設');
+    $('heatkey').innerHTML = k === 'heat' ? 'すいている<i style="background:linear-gradient(90deg,#3fa66b,#9cc04a,#f0b429,#e4572e,#9b1c31)"></i>こんでいる' : k === 'air' ? 'きれい<i style="background:linear-gradient(90deg,#fff0,#a08a50,#c83c78)"></i>よごれている' : k === 'trash' ? sq('#2fae62', 'きれい') + sq('#f5a11c', 'たまっている') + sq('#a01838', 'あふれている') + sq('#8a55c0', '処理場') : k === 'safe' ? sq('#2fae62', '安心') + sq('#f5a11c', '消防車が遠い') + sq('#3b78f0', '交番が遠い') + sq('#a01838', '両方') + sq('#8a55c0', '消防・警察') : k === 'line' ? '色のついた線が、バスと電車の通る道' : sq('#2fae62', '足りている') + sq('#f5a11c', '停電') + sq('#3b78f0', '断水') + sq('#a01838', '両方') + sq('#8a55c0', '施設');
   }
 
   // ---------- 画面いっぱいのパネル ----------
@@ -606,7 +696,7 @@ export class UI {
       <div class="row foot"><button class="btn main" data-x>閉じる</button></div>`);
     const draw = () => {
       const b = C.budget(), row = (n, v, c = '') => `<tr class="${c}"><td>${n}</td><td class="${v < 0 ? 'bad' : ''}">${signed(v)}</td></tr>`;
-      $('bt').innerHTML = row('住民税', b.home) + row('お店の税', b.shop) + row('工場の税', b.factory) + row('道の修理', b.road) + row('学校・ごみ集めなどの費用', b.service) + row('電気・水・公園などの施設', b.fac) + (C.clean ? row('けむりをへらす機械', b.clean) : '') + row('合計', b.total, 'sum');
+      $('bt').innerHTML = row('住民税', b.home) + row('お店の税', b.shop) + row('工場の税', b.factory) + row('道の修理', b.road) + row('学校・病院などの費用', b.service) + row('電気・水・ゴミ・消防などの施設', b.fac) + (b.transit ? row('バスと電車の運賃', b.fare) + row('バスと電車の費用', b.transit) : '') + (C.clean ? row('けむりをへらす機械', b.clean) : '') + row('合計', b.total, 'sum');
       $('ln').textContent = yen(C.loan); $('lm').textContent = `あと${yen(C.loanMax - C.loan)}まで借りられます（人口がふえると、もっと借りられる）`;
       for (const q of $('panelBody').querySelectorAll('[data-b]')) q.disabled = C.loan >= C.loanMax;
       for (const q of $('panelBody').querySelectorAll('[data-r]')) q.disabled = !C.loan || C.money <= 0;
