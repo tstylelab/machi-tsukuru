@@ -9,9 +9,10 @@ import { ground, setCuts } from './terrain.js';
 import { Transit } from './transit.js';
 import { UI } from './ui.js';
 import * as store from './save.js';
+import { Album } from './album.js';
 
 const W = { slot: 0, playing: false, speed: 1, always: false, quality: 'auto', fps: 60, past: [] };
-W.view = new View(document.getElementById('view'));
+W.view = new View(document.getElementById('view')); W.album = new Album();
 
 function fresh() {
   setCuts([]);
@@ -36,23 +37,40 @@ function fresh() {
 fresh();
 const ui = W.ui = new UI(W);
 
+/** 自動の写真。街が大きくなった時と1年ごとに、とる予定を入れる。道具を使っている間は待つ */
+const due = new Map(); let startT = 0;
+W.due = (key, title) => { if (!W.city.snap.includes(key)) due.set(key, title); };
+W.snap = (key = '', title = '') => {
+  const C = W.city; if (key && !C.shot) { const p = C.pop < 50 ? { x: -540, z: -20 } : ui.square(); C.shot = { x: Math.round(p.x), z: Math.round(p.z) }; }
+  return W.album.add({ key, title, month: C.month, hour: C.hour, pop: C.pop, img: W.view.photo(key ? C.shot : null) });
+};
+function autoPhoto(now, force) {
+  const C = W.city, V = W.view; if (!W.playing || !W.album.ready || now - startT < 2500) return;
+  const y = C.month && C.month % 12 === 0 ? 'y' + C.month / 12 : '';
+  if (!C.snap.includes('start')) W.due('start', C.pop < 50 ? '街のはじまり' : 'アルバムのはじまり'); else if (y) W.due(y, `街ができて${C.month / 12}年`);
+  if (!due.size || (!force && (V.zoneMode || V.landMode || V.layer || seen.lot !== W.lots.version || seen.nature <= 0))) return;
+  const [key, title] = [...due].pop(); C.snap.push(...due.keys()); if (y && !C.snap.includes(y)) C.snap.push(y); due.clear(); // いっぺんに来た時は、1枚だけとる
+  W.snap(key, title);
+}
+
 W.start = (slot, data, name) => {
   fresh();
   W.view.follow = null; W.view.fest = null; W.view.pops = [];
   W.slot = slot; W.past = [];
   if (data) store.unpack(W, data); else { W.city.name = name; Object.assign(W.view.want, { x: -640, z: 10, dist: 480, yaw: 0, tilt: 0 }); }
   W.traffic.reset();
-  W.speed = 1; W.playing = true;
+  W.speed = 1; W.playing = true; due.clear(); startT = performance.now(); W.album.open(W.city.aid);
   seen.road = seen.lot = seen.nature = seen.land = seen.transit = seen.port = -1; month = -1;
   ui.begin();
   store.save(W, slot);
 };
-W.stop = () => { if (W.playing) store.save(W, W.slot); W.playing = false; W.view.ride = null; W.view.fest = null; W.view.pops = []; ui.title(); };
+W.stop = () => { if (due.size) autoPhoto(performance.now(), true); if (W.playing) store.save(W, W.slot); W.playing = false; W.view.ride = null; W.view.fest = null; W.view.pops = []; ui.title(); };
 /** 建てる前の街をおぼえておく（5回ぶん） */
 W.mark = () => { W.past.push(JSON.stringify(store.pack(W))); if (W.past.length > 5) W.past.shift(); };
 W.undo = () => {
   const d = W.past.pop(); if (!d) return false;
-  const cam = { ...W.view.want }, air = W.city.air.slice(); store.unpack(W, JSON.parse(d)); W.city.air = air; Object.assign(W.view.want, cam); Object.assign(W.view.cam, cam);
+  const C = W.city, cam = { ...W.view.want }, { air, shot, snap } = C; C.air = air.slice(); store.unpack(W, JSON.parse(d)); Object.assign(C, { air, shot, snap }); // とった写真は、もどさない
+  Object.assign(W.view.want, cam); Object.assign(W.view.cam, cam);
   W.traffic.reset(); seen.road = seen.lot = seen.nature = seen.land = seen.transit = seen.port = -1;
   return true;
 };
@@ -61,7 +79,7 @@ W.saveNow = () => (W.playing ? store.save(W, W.slot) : false);
 W.roadsChanged = () => { if (W.roads.airport) W.roads.airport.link(); const lost = W.lots.sync(); W.traffic.roadsChanged(); W.transit.roadsChanged(); W.city.scan(); return lost; };
 
 const seen = { road: -1, lot: -1, nature: -1, land: -1, built: 0, transit: -1, ground: ground.version };
-let month = -1, last = performance.now(), slowT = 0, alive = 0, lotT = 0, natureT = 0, heatT = 0, saveT = 0;
+let month = -1, last = performance.now(), slowT = 0, alive = 0, lotT = 0, natureT = 0, heatT = 0, saveT = 0, photoT = false;
 const perf = { n: 0, t: 0, bad: 0, good: 0 };
 
 /** 重い時は自動で画面のこまかさ → 車の数 → 影 の順にへらす */
@@ -106,7 +124,7 @@ W.step = (dt, now = performance.now()) => {
   const go = W.playing && W.speed ? dt * W.speed : 0;
   if (go) { city.advance(go); tr.update(go); }
   slowT += dt;
-  if (slowT > 0.25) { slowT = 0; tr.tuneCars(); if (go) tr.tuneBuses(0.25 * W.speed); tr.tuneWalkers(city.pop, city.hour, view.ride && view.ride.car); ui.refresh(); }
+  if (slowT > 0.25) { slowT = 0; tr.tuneCars(); if (go) tr.tuneBuses(0.25 * W.speed); tr.tuneWalkers(city.pop, city.hour, view.ride && view.ride.car); ui.refresh(); photoT = true; }
   if (seen.ground !== ground.version) { seen.ground = ground.version; view.updateTerrain(); seen.road = seen.nature = seen.land = -1; natureT = 0; }
   if (seen.road !== roads.version) { seen.road = roads.version; view.setRoads(roads); seen.nature = -1; }
   { const p = roads.airport ? roads.airport.version : 0; if (seen.port !== p) { seen.port = p; view.setAirport(roads.airport); seen.nature = -1; } }
@@ -123,6 +141,7 @@ W.step = (dt, now = performance.now()) => {
   if (month !== city.month) { month = city.month; view.season(month); }
   saveT += dt;
   if (W.playing && saveT > 25) { saveT = 0; W.saveNow(); }
+  if (photoT) { photoT = false; autoPhoto(now); }
   view.setTime(city.hour + city.frac, W.always || !W.playing);
   if (!W.playing) view.want.yaw += dt * 0.03;
   ui.frame(dt);

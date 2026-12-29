@@ -28,6 +28,7 @@
   <symbol id="i-name" viewBox="0 0 24 24"><path d="M3 3h9l9.500 9.500-9 9L3 12zm4.500 2.500a2 2 0 1 0 0 4 2 2 0 0 0 0-4z"/></symbol>
   <symbol id="i-map" viewBox="0 0 24 24"><path d="M12 3 1.500 8.500 12 14l10.500-5.500zM4 12l-2.500 1.500L12 19l10.500-5.500L20 12l-8 4.300z"/></symbol>
   <symbol id="i-undo" viewBox="0 0 24 24"><path d="M9 4v4h5a6.500 6.500 0 0 1 0 13H6v-3h8a3.500 3.500 0 0 0 0-7H9v4L2.500 9.500z"/></symbol>
+  <symbol id="i-snap" viewBox="0 0 24 24"><path fill-rule="evenodd" d="M8.500 4h7l1.700 2.500H20a2 2 0 0 1 2 2V18a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V8.500a2 2 0 0 1 2-2h2.800zM12 8.500a4.500 4.500 0 1 0 0 9 4.500 4.500 0 0 0 0-9zm0 2a2.500 2.500 0 1 1 0 5 2.500 2.500 0 0 1 0-5z"/></symbol>
   <symbol id="i-menu" viewBox="0 0 24 24"><path d="M3 5h18v3H3zm0 5.500h18v3H3zM3 16h18v3H3z"/></symbol>
   <symbol id="i-pause" viewBox="0 0 24 24"><path d="M6 4h4v16H6zm8 0h4v16h-4z"/></symbol>
   <symbol id="i-p1" viewBox="0 0 24 24"><path d="M7 4l12 8-12 8z"/></symbol>
@@ -68,6 +69,7 @@
     <small>住宅</small><small>お店</small><small>工場</small>
   </div>
 
+  <button class="round snap" id="snap" aria-label="写真をとる"><svg><use href="#i-snap"/></svg></button>
   <div class="card" id="card" hidden></div>
   <div class="tag" id="tag" hidden></div>
 
@@ -106,6 +108,7 @@
     <div id="slots"></div>
   </div>
 </div>
+<div id="flash"></div>
 <div id="toast" role="status"></div>
 <input type="file" id="file" accept=".json,application/json" hidden>
 <noscript>このゲームはJavaScriptを使います。</noscript>

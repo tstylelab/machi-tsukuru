@@ -51,6 +51,8 @@ class Geo {
 /** 花火と紙ふぶきの色。SHOT=花火を上げる間（秒） */
 const PARTY = [0xff5a4d, 0xffd23f, 0x5ad1ff, 0x7dff8a, 0xff8ad8, 0xb18cff, 0xffffff].map(h => new THREE.Color(h)), GOLD = new THREE.Color(0xffc45c);
 export const SHOT = 0.7;
+/** アルバムの自動の写真をとるカメラ。いつも同じにして、見くらべられるようにする */
+const SHOT_CAM = { dist: 620, yaw: 0, tilt: -0.45 };
 
 /** 同じ形をたくさん並べる入れ物。足りなくなったら自動で大きくなる */
 class Batch {
@@ -1155,6 +1157,24 @@ export class View {
     for (const k of ['car', 'truck']) if (far) this.b[k].shadow.visible = false;
   }
   draw() { this.thin(); this.gl.render(this.scene, this.camera); }
+  /** 写真をとる。shot があれば、決まった場所から昼の明るさで（アルバムの自動の写真）。なければ、今の画面のまま */
+  photo(shot) {
+    const g = this.gl, W = window.innerWidth, H = window.innerHeight, cam = this.camera; let w = W, h = H;
+    const keep = [this.cam, this.ride, this.fest, this.follow, this.pops], spark = this.b.spark.mesh, plan = this.planMesh, seen = spark.visible;
+    if (shot) {
+      w = Math.min(W, H * 1.6); h = w / 1.6;
+      this.cam = { ...SHOT_CAM, x: shot.x, z: shot.z }; this.ride = this.fest = this.follow = null; spark.visible = false; if (plan) plan.visible = false;
+      g.setViewport(0, 0, w, h); cam.aspect = 1.6; this.move(0); cam.rotateX(0.075); cam.updateMatrixWorld(); this.setTime(12, true); // 遠くの山と空も入るように、少し上を向く
+    }
+    this.draw();
+    const c = document.createElement('canvas'), k = Math.min(1, 800 / Math.max(w, h)), r = g.domElement.height / H; c.width = Math.round(w * k); c.height = Math.round(h * k);
+    const x = c.getContext('2d'); x.imageSmoothingQuality = 'high'; x.drawImage(g.domElement, 0, (H - h) * r, w * r, h * r, 0, 0, c.width, c.height);
+    if (shot) { // 元の画面にもどす。明るさは、次の1コマで元にもどる
+      [this.cam, this.ride, this.fest, this.follow, this.pops] = keep; spark.visible = seen; if (plan) plan.visible = true;
+      g.setViewport(0, 0, W, H); cam.aspect = W / H; this.move(0);
+    }
+    return c.toDataURL('image/jpeg', 0.82);
+  }
 }
 const r0 = v => !!v.ride;
 function pitchSees(cam) { return cam.position.y < 900; }

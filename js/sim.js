@@ -3,6 +3,7 @@ import { ROAD, BRIDGE, HIGH } from './roads.js';
 import { KIND, FAC, ZONE_NAME, newBuilding, running } from './buildings.js';
 import { HALF } from './terrain.js';
 import { Wishes } from './wish.js';
+import { newId } from './album.js';
 
 export const HOUR_SEC = 2.5;           // ゲームの1時間 = 2.5秒（ふつうの速さ）
 const OKU = 1e8, MAN = 1e4;
@@ -73,7 +74,7 @@ export class City {
     this.trash = { need: 0, have: NEIGHBOR, ok: 1 }; this.grace2 = 0; // grace2=この月までは、ゴミ・火事・どろぼうの心配がない（前の版の街のため）
     this.vacs = 0; this.vacMap = new Uint8Array(PC * PC); this.transit = null; this.onSend = () => {};
     this.grace3 = 0; this.ill = []; this.hist = []; this.town = 0; this.uni = 0; this.toll = 0; this.tollLast = null; // grace3=この月までは、学校と病院がなくてもこまらない
-    this.darkShare = 0; this.wishes = new Wishes(this); this.was = {}; // was=今つづいている困りごと（直った時に、お礼を言うため）
+    this.darkShare = 0; this.wishes = new Wishes(this); this.aid = newId(); this.shot = null; this.snap = []; this.was = {}; // was=今つづいている困りごと（直った時に、お礼を言うため）
     this.onSay = () => {}; this.onTrip = () => {}; this.onGoal = () => {}; this.onBuild = () => {};
     this.scan();
   }

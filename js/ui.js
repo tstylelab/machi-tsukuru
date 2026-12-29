@@ -5,6 +5,7 @@ import { isWater, ground, setCuts, digCheck, digVolume, blockAt, DIG, HALF } fro
 import { moodOf, portrait, newLook } from './people.js';
 import { NAMES } from './traffic.js';
 import { WISH, wishText } from './wish.js';
+import { Album, MAX, showAlbum } from './album.js';
 import { TRANSIT, COLORS } from './transit.js';
 import { VERSION } from './version.js';
 
@@ -53,7 +54,7 @@ export class UI {
     if (!this.W.sound) return;
     try {
       const A = this.audio || (this.audio = new AudioContext()); if (A.state === 'suspended') A.resume();
-      ({ build: [330, 440], buy: [523, 659, 784], no: [196, 165], good: [523, 659, 784, 1047], bad: [392, 330], tap: [600] }[kind] || []).forEach((f, i) => {
+      ({ build: [330, 440], buy: [523, 659, 784], no: [196, 165], good: [523, 659, 784, 1047], bad: [392, 330], tap: [600], snap: [1568, 1047] }[kind] || []).forEach((f, i) => {
         const o = A.createOscillator(), g = A.createGain(), t = A.currentTime + i * 0.09; o.type = 'triangle'; o.frequency.value = f;
         g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(0.09, t + 0.012); g.gain.exponentialRampToValueAtTime(0.001, t + 0.17);
         o.connect(g).connect(A.destination); o.start(t); o.stop(t + 0.2);
@@ -61,6 +62,12 @@ export class UI {
     } catch { /* 音が出せない端末でも遊べる */ }
   }
   no(t) { this.beep('no'); this.toast(t); }
+  /** カメラのボタン。今見ている景色をとる */
+  shutter() {
+    const W = this.W; if (!W.playing || !W.album.ready) return;
+    if (!W.snap()) return this.no(`自分の写真は${MAX}枚までです。アルバムで、いらない写真を消してね`);
+    const f = $('flash'); f.classList.remove('on'); void f.offsetWidth; f.classList.add('on'); this.beep('snap'); this.toast(`写真をとりました（${W.album.mine.length}/${MAX}枚）`, 1800);
+  }
 
   // ---------- はじめの画面 ----------
   title() {
@@ -77,7 +84,7 @@ export class UI {
         if (!c) return this.askName(n);
         try { this.W.start(n, d); } catch (e) { console.error(e); this.toast('データがこわれていて、開けませんでした'); }
       };
-      if (c) row.children[1].onclick = () => this.confirm(`「${c.name}」を消しますか？`, '消すと、元にもどせません。', '消す', () => { store.erase(n); this.title(); }, true);
+      if (c) row.children[1].onclick = () => this.confirm(`「${c.name}」を消しますか？`, '街と、アルバムの写真が消えます。元にはもどせません。', '消す', () => { store.erase(n); Album.erase(c.aid); this.title(); }, true);
       box.append(row);
     }
     const load = document.createElement('button'); load.className = 'btn'; load.style.color = 'var(--ink)'; load.textContent = 'ファイルから読みこむ';
@@ -124,6 +131,7 @@ export class UI {
     $('layers').onclick = e => { const b = e.target.closest('[data-l]'); if (b) this.setLayer(b.dataset.l); };
     $('util').onclick = () => this.setLayer(this.W.view.layer === 'util' ? '' : 'util');
     $('undo').onclick = () => { this.setTool('look'); if (this.W.undo()) { this.beep('tap'); this.toast('ひとつ前にもどしました'); this.refresh(); } else this.no('もどせるものがないよ'); };
+    $('snap').onclick = () => this.shutter(); this.W.album.onFail = () => this.toast('写真を保存できませんでした。端末のあき容量をたしかめてね', 5000);
     $('satChip').onclick = $('sign').onclick = $('graphBtn').onclick = () => this.graph();
     $('moneyChip').onclick = () => this.budget(); $('menuBtn').onclick = () => this.menu();
     $('rideOff').onclick = () => this.leaveRide(); $('rideNext').onclick = () => this.rideAny(); // 同じ種類の、ほかの乗り物へ
@@ -863,7 +871,7 @@ export class UI {
     V.startFest(p.x, p.z, dx, dz, GOALS.indexOf(g), P); this.shot = -9;
   }
   party(g) {
-    this.lastGoal = g; this.fest(g); this.beep('good');
+    this.lastGoal = g; this.fest(g); this.beep('good'); this.W.due('g' + GOALS.indexOf(g), `「${g.rank}」になった日`);
     const prev = GOALS[GOALS.indexOf(g) - 1], N = [...Object.values(FAC), ROAD[HIGH]].filter(f => f.need > prev.pop && f.need <= g.pop).map(f => f.name), box = $('fest');
     box.innerHTML = `<h2>「${g.rank}」になりました！</h2><p>人口${g.pop.toLocaleString()}人。お祝い金${yen(g.gift)}がとどきました</p>${N.length ? `<p>新しく作れる：${N.join('・')}</p>` : ''}<div class="row"><button class="main" id="fV">お祝いを見に行く</button><button id="fN">閉じる</button></div>`;
     box.hidden = false; clearTimeout(this._f); this._f = setTimeout(() => { box.hidden = true; }, 20000);
@@ -937,12 +945,13 @@ export class UI {
   /** 街の記録（グラフ） */
   graph() {
     const C = this.W.city, g = GOALS[C.goal - 1];
-    this.panel(`<h2>街の記録</h2><p>かなえたお願い：<b>${C.wishes.done}</b>こ</p><div id="gBox"></div><div class="row foot">${C.goal > 1 ? `<button class="btn" id="gF">「${g.rank}」のお祝いをもう一度見る</button>` : ''}<button class="btn main" data-x>閉じる</button></div>`); drawGraph($('gBox'), C, yen);
+    this.panel(`<h2>街の記録</h2><p>かなえたお願い：<b>${C.wishes.done}</b>こ</p><div id="gBox"></div><div class="row foot">${C.goal > 1 ? `<button class="btn" id="gF">「${g.rank}」のお祝いをもう一度見る</button>` : ''}<button class="btn" id="gA">アルバムを見る</button><button class="btn main" data-x>閉じる</button></div>`); drawGraph($('gBox'), C, yen); $('gA').onclick = () => showAlbum(this);
     if ($('gF')) $('gF').onclick = () => { this.close(); this.watch(g); };
   }
   menu() {
     const W = this.W, q = W.quality;
     this.panel(`<h2>メニュー</h2>
+      <h3>街の写真</h3><div class="row"><button class="btn" id="mA">アルバムを見る</button></div>
       <h3>画面の重さ</h3><div class="seg" id="qs"><button data-q="auto">おまかせ</button><button data-q="light">軽い</button><button data-q="pretty">きれい</button></div><p>今は1秒に約${Math.round(W.fps)}コマ・車${W.traffic.cars.length}台・歩く人${W.traffic.walkers.length}人</p>
       <h3>空の明るさ</h3><div class="seg" id="ds"><button data-d="0">昼と夜がある</button><button data-d="1">ずっと昼</button></div>
       <h3>音</h3><div class="seg" id="ss"><button data-n="1">鳴らす</button><button data-n="0">鳴らさない</button></div>
@@ -955,6 +964,7 @@ export class UI {
     for (const b of $('ss').children) b.onclick = () => { W.sound = !!+b.dataset.n; this.keep(); this.beep('tap'); mark(); };
     for (const b of $('qs').children) b.onclick = () => { W.setQuality(b.dataset.q); mark(); };
     for (const b of $('ds').children) b.onclick = () => { W.always = !!+b.dataset.d; this.keep(); mark(); };
+    $('mA').onclick = () => showAlbum(this);
     $('mS').onclick = () => this.toast(W.saveNow() ? '保存しました' : '保存できませんでした'); $('mE').onclick = () => store.exportFile(W); $('mU').onclick = e => this.W.update(e.target); $('mT').onclick = () => { this.close(); W.stop(); };
     mark(); void q;
   }
@@ -963,6 +973,7 @@ export class UI {
     let d; try { d = JSON.parse(await f.text()); } catch { return this.toast('このファイルは読めませんでした'); }
     const n = [1, 2, 3].find(k => !store.load(k));
     if (!n) return this.toast('セーブがいっぱいです。先にどれかを消してね');
-    try { this.W.start(n, d); this.toast('読みこみました'); } catch (e) { console.error(e); this.W.playing = false; this.title(); this.toast('このゲームの保存データではないみたい'); }
+    if (d && d.city) d.city.aid = ''; // 同じ街を2つ読みこんでも、アルバムがまざらないようにする
+    try { this.W.start(n, d); if (Array.isArray(d.album)) this.W.album.fill(d.album); this.toast('読みこみました'); } catch (e) { console.error(e); this.W.playing = false; this.title(); this.toast('このゲームの保存データではないみたい'); }
   }
 }

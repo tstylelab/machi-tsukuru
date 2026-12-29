@@ -1,2 +1,2 @@
-// _tools/make-sw.js が作る（f810fb32a1）
-export const VERSION = '2026-12-30 04:03';
+// _tools/make-sw.js が作る（91332af1a2）
+export const VERSION = '2026-12-30 04:40';

@@ -5,6 +5,7 @@ import { HIGH } from './roads.js';
 import { Land } from './land.js';
 import { ground, setCuts } from './terrain.js';
 import { Airport } from './airport.js';
+import { newId } from './album.js';
 
 const KEY = n => `machi-slot-${n}`;
 const r1 = v => Math.round(v * 100) / 100;
@@ -21,8 +22,8 @@ export function pack(W) {
     return a;
   });
   return {
-    app: 'machi', v: 7, at: Date.now(), nodes, edges, lots,
-    city: { name: C.name, money: Math.round(C.money), loan: C.loan, tax: C.tax, month: C.month, hour: C.hour, best: C.best, goal: C.goal, last: C.last, pop: C.pop, clean: C.clean, grace: C.grace, grace2: C.grace2, grace3: C.grace3, hist: C.hist, wish: C.wishes.pack(), toll: Math.round(C.toll), tollLast: C.tollLast === null ? null : Math.round(C.tollLast), transit: W.transit.pack(), port: R.airport ? R.airport.pack() : null, areas: C.areas.map(a => ({ name: a.name, x: r1(a.x), z: r1(a.z) })), land: R.land.list(), cuts: [...ground.cuts] },
+    app: 'machi', v: 8, at: Date.now(), nodes, edges, lots,
+    city: { name: C.name, money: Math.round(C.money), loan: C.loan, tax: C.tax, month: C.month, hour: C.hour, best: C.best, goal: C.goal, last: C.last, pop: C.pop, clean: C.clean, grace: C.grace, grace2: C.grace2, grace3: C.grace3, hist: C.hist, wish: C.wishes.pack(), aid: C.aid, shot: C.shot, snap: C.snap, toll: Math.round(C.toll), tollLast: C.tollLast === null ? null : Math.round(C.tollLast), transit: W.transit.pack(), port: R.airport ? R.airport.pack() : null, areas: C.areas.map(a => ({ name: a.name, x: r1(a.x), z: r1(a.z) })), land: R.land.list(), cuts: [...ground.cuts] },
     cam: { ...W.view.want },
   };
 }
@@ -81,6 +82,9 @@ export function unpack(W, d) {
   C.areas = (Array.isArray(c.areas) ? c.areas : []).filter(a => a && typeof a === 'object').slice(0, 30).map(a => ({ name: String(a.name || '').slice(0, 10) || '地区', x: num(a.x, -1000, 1000, 0), z: num(a.z, -1000, 1000, 0) }));
   C.toll = num(c.toll, 0, 1e9, 0); C.tollLast = Number.isFinite(c.tollLast) ? num(c.tollLast, 0, 1e9, 0) : null;
   C.wishes.unpack(c.wish); C.was = {};
+  C.aid = typeof c.aid === 'string' && /^[a-z0-9]{8,30}$/.test(c.aid) ? c.aid : newId(); // アルバムの番号
+  C.shot = c.shot && typeof c.shot === 'object' ? { x: num(c.shot.x, -1000, 1000, 0), z: num(c.shot.z, -1000, 1000, 0) } : null;
+  C.snap = Array.isArray(c.snap) ? c.snap.filter(k => typeof k === 'string' && k.length < 8).slice(-400) : [];
   C.air.fill(0);
   W.transit.unpack(c.transit); L.railV = W.transit.version;
   C.scan();
@@ -95,10 +99,10 @@ export function load(slot) {
 }
 export function erase(slot) { localStorage.removeItem(KEY(slot)); }
 
-/** ファイルに書き出す（ほかの端末へ移す時や、ひかえを残す時に使う） */
+/** ファイルに書き出す（ほかの端末へ移す時や、ひかえを残す時に使う）。アルバムの写真も入れる */
 export function exportFile(W) {
   const a = document.createElement('a'), d = new Date();
-  a.href = URL.createObjectURL(new Blob([JSON.stringify(pack(W))], { type: 'application/json' }));
+  a.href = URL.createObjectURL(new Blob([JSON.stringify({ ...pack(W), album: W.album.pack() })], { type: 'application/json' }));
   a.download = `街_${W.city.name.replace(/[\\/:*?"<>|]/g, '')}_${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}.json`;
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 5000);
