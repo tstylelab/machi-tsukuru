@@ -5,6 +5,7 @@ import { City } from './sim.js';
 import { Traffic } from './traffic.js';
 import { View } from './render.js';
 import { Land } from './land.js';
+import { ground, setCuts } from './terrain.js';
 import { UI } from './ui.js';
 import * as store from './save.js';
 
@@ -12,6 +13,7 @@ const W = { slot: 0, playing: false, speed: 1, always: false, quality: 'auto', f
 W.view = new View(document.getElementById('view'));
 
 function fresh() {
+  setCuts([]);
   W.roads = new Roads();
   const R = W.roads; R.land = new Land();
   // となり町からの道。東西に1本ずつある
@@ -53,7 +55,7 @@ W.saveNow = () => (W.playing ? store.save(W, W.slot) : false);
 /** 道や土地を変えたあとに必ず呼ぶ */
 W.roadsChanged = () => { const lost = W.lots.sync(); W.traffic.roadsChanged(); W.city.scan(); return lost; };
 
-const seen = { road: -1, lot: -1, nature: -1, land: -1, built: 0 };
+const seen = { road: -1, lot: -1, nature: -1, land: -1, built: 0, ground: ground.version };
 let month = -1, last = performance.now(), slowT = 0, alive = 0, lotT = 0, natureT = 0, heatT = 0, saveT = 0;
 const perf = { n: 0, t: 0, bad: 0, good: 0 };
 
@@ -100,6 +102,7 @@ W.step = (dt, now = performance.now()) => {
   if (go) { city.advance(go); tr.update(go); }
   slowT += dt;
   if (slowT > 0.25) { slowT = 0; tr.tuneCars(); tr.tuneWalkers(city.pop, city.hour); ui.refresh(); }
+  if (seen.ground !== ground.version) { seen.ground = ground.version; view.updateTerrain(); seen.nature = seen.land = -1; natureT = 0; }
   if (seen.road !== roads.version) { seen.road = roads.version; view.setRoads(roads); seen.nature = -1; }
   if (seen.lot !== lots.version && now - lotT > 90) {
     seen.lot = lots.version; lotT = now; view.setLots(lots);
@@ -127,13 +130,32 @@ addEventListener('pagehide', () => W.saveNow());
 window.MACHI = W; // 動作確認用
 
 // ホーム画面に置いて、アプリのように使うための準備
+/** 「新しい版に更新する」ボタン。街を保存してから、新しい版を取りに行く */
+W.update = async b => {
+  if (!W.saveNow() && W.playing) return ui.toast('街を保存できなかったので、更新をやめました');
+  const sw = navigator.serviceWorker, g = sw && await sw.getRegistration().catch(() => null);
+  if (W.fresh || !g) return location.reload();
+  b.disabled = true; ui.toast('新しい版をさがしています…', 20000); W.updating = true;
+  try {
+    await g.update();
+    const n = g.installing || g.waiting;
+    if (!n) { W.updating = false; b.disabled = false; return ui.toast('もう、いちばん新しい版です'); }
+    n.addEventListener('statechange', () => { if (n.state === 'redundant') { W.updating = false; b.disabled = false; ui.toast('うまく更新できませんでした。あとでもう一度ためしてね'); } });
+  } catch { W.updating = false; b.disabled = false; ui.toast('ネットにつながっていないみたい。つながる所で押してね'); }
+};
 const again = () => { if (!W.playing && document.getElementById('panel').hidden) ui.title(); };
 addEventListener('beforeinstallprompt', e => { e.preventDefault(); W.install = e; again(); });
 addEventListener('appinstalled', () => { W.install = null; again(); });
 if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.search === '?sw')) {
-  const had = !!navigator.serviceWorker.controller;
+  let had = !!navigator.serviceWorker.controller;
   navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).catch(e => console.warn('電波なしの準備ができませんでした', e));
-  navigator.serviceWorker.addEventListener('controllerchange', () => { if (had) ui.toast('新しい版がとどきました。次に開いた時から使えます', 5000); });
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (!had) { had = true; return; } // はじめて入れた時
+    // はじめの画面ならすぐ切りかえる。遊んでいる時は、じゃまをしない
+    if (W.updating || (!W.playing && document.getElementById('panel').hidden)) { W.saveNow(); location.reload(); }
+    else ui.toast('新しい版がとどきました。「≡」の「更新する」で使えます', 6000);
+    W.fresh = true;
+  });
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {}); // 街のデータが自動で消されにくくなる
 }
 ui.title();

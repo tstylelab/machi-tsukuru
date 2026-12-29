@@ -1,6 +1,7 @@
 // 街の保存。この端末のブラウザの中だけに保存する（ネットには送らない）
 import { newBuilding, FAC } from './buildings.js';
 import { Land } from './land.js';
+import { ground, setCuts } from './terrain.js';
 
 const KEY = n => `machi-slot-${n}`;
 const r1 = v => Math.round(v * 100) / 100;
@@ -17,7 +18,7 @@ export function pack(W) {
   });
   return {
     app: 'machi', v: 2, at: Date.now(), nodes, edges, lots,
-    city: { name: C.name, money: Math.round(C.money), loan: C.loan, tax: C.tax, month: C.month, hour: C.hour, best: C.best, goal: C.goal, last: C.last, pop: C.pop, clean: C.clean, grace: C.grace, areas: C.areas.map(a => ({ name: a.name, x: r1(a.x), z: r1(a.z) })), land: R.land.list() },
+    city: { name: C.name, money: Math.round(C.money), loan: C.loan, tax: C.tax, month: C.month, hour: C.hour, best: C.best, goal: C.goal, last: C.last, pop: C.pop, clean: C.clean, grace: C.grace, areas: C.areas.map(a => ({ name: a.name, x: r1(a.x), z: r1(a.z) })), land: R.land.list(), cuts: [...ground.cuts] },
     cam: { ...W.view.want },
   };
 }
@@ -27,6 +28,7 @@ export function unpack(W, d) {
   if (!d || d.app !== 'machi' || !Array.isArray(d.nodes) || !Array.isArray(d.edges) || !Array.isArray(d.lots) || !d.city) throw new Error('このゲームの保存データではありません');
   const { roads: R, lots: L, city: C } = W;
   const num = (v, a, b, def) => (Number.isFinite(v) ? Math.min(b, Math.max(a, v)) : def);
+  setCuts(Array.isArray(d.city.cuts) ? d.city.cuts : []); // 開拓した山
   R.nodes = []; R.edges = [];
   for (const n of d.nodes) R.addNode(num(n[0], -1600, 1600, 0), num(n[1], -1600, 1600, 0), !!n[2]);
   for (const e of d.edges) {

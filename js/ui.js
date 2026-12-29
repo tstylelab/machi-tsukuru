@@ -1,8 +1,9 @@
 // 操作画面：指やマウスの動き、ボタン、お知らせ、お金の画面
 import { ROAD } from './roads.js';
 import { KIND, FAC, ZONE_NAME } from './buildings.js';
-import { isWater } from './terrain.js';
+import { isWater, ground, setCuts, digCheck, digVolume, blockAt, DIG, HALF } from './terrain.js';
 import { moodOf, portrait } from './people.js';
+import { VERSION } from './version.js';
 
 const WHY = { tax: '住民税', jam: '道のこみぐあい', job: '仕事の少なさ', shop: 'お店の少なさ', noise: '大通りの音', power: '停電', water: '断水', air: '空気のよごれ', joy: '公園や神社' };
 import { GOALS } from './sim.js';
@@ -26,7 +27,7 @@ const C0 = W => W.city.scan();
 export class UI {
   constructor(W) {
     this.W = W; this.tool = 'look'; this.roadType = 0; this.curve = false; this.snap = true;
-    this.pts = new Map(); this.op = null; this.plan = null; this.bend = null; this.card = null; this.fac = 'wind'; this.labs = [];
+    this.pts = new Map(); this.op = null; this.plan = null; this.bend = null; this.card = null; this.pick = new Set(); this.fac = 'wind'; this.labs = [];
     try { Object.assign(W, JSON.parse(localStorage.getItem('machi-set') || '{}')); } catch { /* 設定が読めない時は、はじめの設定で動かす */ }
     if (W.sound === undefined) W.sound = true;
     this.bind();
@@ -123,7 +124,7 @@ export class UI {
     this.tool = t; this.cancelOp(); this.bend = null; this.closeCard();
     for (const b of $('tools').querySelectorAll('[data-t]')) b.classList.toggle('on', b.dataset.t === t);
     const z = !!ZONES[t] || t === 'break' || t === 'fac';
-    this.W.view.landMode = t === 'land'; this.labKey = '';
+    this.W.view.landMode = t === 'land'; this.labKey = ''; this.pick.clear(); this.digShow();
     if (t === 'land' && this.W.playing) this.W.view.want.dist = Math.max(this.W.view.want.dist, 1000);
     if (this.W.view.zoneMode !== z) { this.W.view.zoneMode = z; if (this.W.lots) this.W.lots.version++; }
     this.options();
@@ -148,6 +149,11 @@ export class UI {
       }
     } else if (ZONES[t]) o.innerHTML = `<span>道ぞいの土地をなぞって、${ZONE_NAME[ZONES[t]]}の場所を決めよう（無料）</span>`;
     else if (t === 'land') o.innerHTML = '<span>青い土地をタップすると買えるよ。となりから順番に広げよう</span>';
+    else if (t === 'dig') {
+      const n = this.pick.size;
+      o.innerHTML = n ? `<span>${n}か所・${yen(this.digCost)}</span><button class="btn" id="dNo">やめる</button><button class="btn main" id="dOk">平らにする</button>` : '<span>黄色い山をなぞって、平らにする所をえらんでね（2本指で景色が動くよ）</span>';
+      if (n) { $('dNo').onclick = () => { this.pick.clear(); this.digShow(); this.options(); }; $('dOk').onclick = () => this.dig(); }
+    }
     else if (t === 'name') o.innerHTML = '<span>名前をつけたい場所をタップしてね</span>';
     else if (t === 'fac') {
       const pop = this.W.city.pop;
@@ -188,8 +194,8 @@ export class UI {
     if (op.kind === 'rotate') { V.want.yaw -= dx * 0.006; V.want.tilt += dy * 0.004; return; }
     if (op.kind === 'road') return this.roadMove(e);
     if (!op.moved) return;
-    if (op.kind === 'wait') op.kind = ZONES[this.tool] || this.tool === 'break' ? 'paint' : 'pan';
-    if (op.kind === 'paint') this.paint(px, py, p.x, p.y); else if (op.kind === 'pan') this.pan(px, py, p.x, p.y);
+    if (op.kind === 'wait') op.kind = ZONES[this.tool] || this.tool === 'break' ? 'paint' : this.tool === 'dig' ? 'dig' : 'pan';
+    if (op.kind === 'dig') this.digPaint(px, py, p.x, p.y); else if (op.kind === 'paint') this.paint(px, py, p.x, p.y); else if (op.kind === 'pan') this.pan(px, py, p.x, p.y);
   }
   up(e, cancel) {
     const p = this.pts.get(e.pointerId); this.pts.delete(e.pointerId);
@@ -324,7 +330,9 @@ export class UI {
     for (let i = 0; i <= n; i++) { const g = V.ground(x0 + (x1 - x0) * i / n, y0 + (y1 - y0) * i / n); if (g) this.W.lots.paint(g.x, g.z, r, ZONES[this.tool] || 0); }
   }
   tap(x, y) {
-    const W = this.W, V = W.view, g = V.ground(x, y); if (!g) return;
+    const W = this.W, V = W.view;
+    if (this.tool === 'dig') return this.digPaint(x, y, x, y, true);
+    const g = V.ground(x, y); if (!g) return;
     if (ZONES[this.tool]) {
       const l = W.lots.at(g.x, g.z);
       if (!l) this.toast('道ぞいの、四角い土地をぬってね'); else if (l.b) this.toast('もう建物があるよ'); else { l.zone = ZONES[this.tool]; W.lots.version++; }
@@ -346,6 +354,34 @@ export class UI {
     if (e && e.d < ROAD[e.e.type].hw) return this.showRoad(e.e);
     this.closeCard();
   }
+  // ---------- 山の開拓 ----------
+  digShow() {
+    const W = this.W, V = W.view, on = this.tool === 'dig' && W.playing;
+    if (!on) return V.setDig(null);
+    const can = [], M = Math.ceil(HALF / DIG); // 開拓できる区画をさがす
+    for (let j = -M; j < M; j++) for (let i = -M; i < M; i++) { const k = blockAt(i * DIG + DIG / 2, j * DIG + DIG / 2); if (!digCheck(k, W.roads.land, this.pick)) can.push(k); }
+    this.digCost = this.pick.size ? Math.max(this.pick.size * 2e6, Math.round(digVolume(this.pick) * 800 / 1e5) * 1e5) : 0;
+    V.setDig(can, this.pick);
+  }
+  digPaint(x0, y0, x1, y1, tap) {
+    const W = this.W, V = W.view, n = Math.ceil(Math.hypot(x1 - x0, y1 - y0) / 10); let change = false, why = '';
+    for (let i = 0; i <= n; i++) {
+      const f = n ? i / n : 0, g = V.hill(x0 + (x1 - x0) * f, y0 + (y1 - y0) * f); if (!g) continue;
+      const k = blockAt(g.x, g.z);
+      if (this.pick.has(k)) { if (tap) { this.pick.delete(k); change = true; } continue; }
+      why = digCheck(k, W.roads.land, this.pick);
+      if (!why) { if (this.pick.size >= 60) { why = '一度にえらべるのは60か所までだよ'; continue; } this.pick.add(k); change = true; }
+    }
+    if (change) { this.digShow(); this.options(); } else if (tap && why) this.no(why);
+  }
+  dig() {
+    const W = this.W, C = W.city, cost = this.digCost;
+    if (!this.pick.size) return;
+    if (cost > C.money) return this.no(`お金が足りません（${yen(cost)}かかります）`);
+    W.mark(); C.money -= cost; setCuts([...ground.cuts, ...this.pick]); this.pick.clear();
+    for (const e of W.roads.liveEdges()) e.fresh = true;
+    W.roadsChanged(); this.digShow(); this.options(); this.beep('buy'); this.toast('山を開拓しました！道を引いて、街を広げよう'); this.refresh();
+  }
   placeFac(g) {
     const W = this.W, C = W.city, F = FAC[this.fac], l = W.lots.at(g.x, g.z);
     if (!l) return this.no('道ぞいの、四角い土地をタップしてね');
@@ -362,7 +398,7 @@ export class UI {
     if (L.own[k]) return this.toast('もう持っている土地だよ');
     if (!L.canBuy(k)) return this.no('持っている土地の、となりから買えるよ');
     const p = L.price(k), f = L.flat(k);
-    this.confirm('この土地を買いますか？', `ねだん：${yen(p)}（今のお金：${yen(C.money)}）。広さは400m×400m。${f > 0.8 ? '平らで使いやすい土地です。' : f > 0.35 ? '山や水の場所もある土地です。' : 'ほとんどが山か水です。建てられる場所は少しだけです。'}`, '買う', () => {
+    this.confirm('この土地を買いますか？', `ねだん：${yen(p)}（今のお金：${yen(C.money)}）。広さは400m×400m。${f > 0.8 ? '平らで使いやすい土地です。' : f > 0.35 ? '山や水の場所もある土地です。' : 'ほとんどが山か水です。山は「山」の道具で平らにできます。'}`, '買う', () => {
       if (C.money < p) return this.no('お金が足りません');
       W.mark(); C.money -= p; L.buy(k); for (const e of W.roads.liveEdges()) e.fresh = true; W.roadsChanged(); this.labKey = ''; this.beep('buy'); this.toast('土地が広がりました！'); this.refresh();
     });
@@ -590,13 +626,14 @@ export class UI {
       <h3>音</h3><div class="seg" id="ss"><button data-n="1">鳴らす</button><button data-n="0">鳴らさない</button></div>
       <h3>街のデータ</h3><p>自動で、この端末の中に保存しています。ブラウザのデータを消すと街も消えるので、大事な街はファイルに書き出しておこう。</p>
       <div class="row"><button class="btn" id="mS">今すぐ保存</button><button class="btn" id="mE">ファイルに書き出す</button><button class="btn" id="mT">はじめの画面へ</button></div>
+      <h3>ゲームの更新</h3><p>今の版：${VERSION}</p><div class="row"><button class="btn" id="mU">新しい版に更新する</button></div>
       <h3>動かし方</h3><p>1本指でなぞる：動かす ／ 2本指：広げる・せばめる・回す<br>マウス：左ボタンで動かす、右ボタンで回す、ホイールで近づく</p>
       <div class="row foot"><button class="btn main" data-x>閉じる</button></div>`);
     const mark = () => { for (const b of $('qs').children) b.classList.toggle('on', b.dataset.q === W.quality); for (const b of $('ds').children) b.classList.toggle('on', !!+b.dataset.d === W.always); for (const b of $('ss').children) b.classList.toggle('on', !!+b.dataset.n === W.sound); };
     for (const b of $('ss').children) b.onclick = () => { W.sound = !!+b.dataset.n; this.keep(); this.beep('tap'); mark(); };
     for (const b of $('qs').children) b.onclick = () => { W.setQuality(b.dataset.q); mark(); };
     for (const b of $('ds').children) b.onclick = () => { W.always = !!+b.dataset.d; this.keep(); mark(); };
-    $('mS').onclick = () => this.toast(W.saveNow() ? '保存しました' : '保存できませんでした'); $('mE').onclick = () => store.exportFile(W); $('mT').onclick = () => { this.close(); W.stop(); };
+    $('mS').onclick = () => this.toast(W.saveNow() ? '保存しました' : '保存できませんでした'); $('mE').onclick = () => store.exportFile(W); $('mU').onclick = e => this.W.update(e.target); $('mT').onclick = () => { this.close(); W.stop(); };
     mark(); void q;
   }
   async readFile(f) {

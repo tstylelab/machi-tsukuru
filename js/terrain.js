@@ -64,3 +64,51 @@ export const inMap = (x, z) => Math.abs(x) <= HALF && Math.abs(z) <= HALF;
 export const isWater = (x, z) => heightAt(x, z) < -0.7;
 export const isFlat = (x, z) => { const h = heightAt(x, z); return h > -0.5 && h < 1.2; };
 export const isMountain = (x, z) => heightAt(x, z) >= 1.2;
+
+// ---------- 山の開拓 ----------
+// 32m四方の「区画」ごとに、山を高さ0まで平らにする。まわりは、くずれないように斜めにけずる
+export const DIG = CELL * 2, NB = N / 2;
+export const natural = heights.slice();          // 開拓する前の高さ
+export const ground = { version: 1, cuts: new Set() };
+const SLOPE = 1.25, R = N + 1, INF = 1e9;        // 横に1m進むと1.25m上がる斜面
+export const blockAt = (x, z) => Math.floor((z + VIEW) / DIG) * NB + Math.floor((x + VIEW) / DIG);
+export const blockCenter = k => ({ x: (k % NB + 0.5) * DIG - VIEW, z: (Math.floor(k / NB) + 0.5) * DIG - VIEW });
+
+/** この区画をけずった時の、地形ぜんぶの高さ */
+function shape(cuts) {
+  const D = new Float32Array(R * R).fill(INF), h = natural.slice();
+  if (!cuts.size) return h;
+  for (const k of cuts) { const i = (k % NB) * 2, j = Math.floor(k / NB) * 2; for (let b = 0; b < 3; b++) for (let a = 0; a < 3; a++) D[(j + b) * R + i + a] = 0; }
+  // 一番近い開拓地までのきょりを、行きと帰りの2回で調べる
+  const s = CELL, q = CELL * Math.SQRT2;
+  for (let j = 0; j < R; j++) for (let i = 0; i < R; i++) { const k = j * R + i; let v = D[k]; if (i) v = Math.min(v, D[k - 1] + s); if (j) { v = Math.min(v, D[k - R] + s); if (i) v = Math.min(v, D[k - R - 1] + q); if (i < N) v = Math.min(v, D[k - R + 1] + q); } D[k] = v; }
+  for (let j = N; j >= 0; j--) for (let i = N; i >= 0; i--) { const k = j * R + i; let v = D[k]; if (i < N) v = Math.min(v, D[k + 1] + s); if (j < N) { v = Math.min(v, D[k + R] + s); if (i < N) v = Math.min(v, D[k + R + 1] + q); if (i) v = Math.min(v, D[k + R - 1] + q); } D[k] = v; }
+  for (let k = 0; k < h.length; k++) if (h[k] > 0) h[k] = Math.min(h[k], D[k] * SLOPE);
+  return h;
+}
+export function setCuts(list) {
+  const ok = [...list].filter(k => Number.isInteger(k) && k >= 0 && k < NB * NB && inMap(blockCenter(k).x, blockCenter(k).z));
+  if (!ok.length && !ground.cuts.size) return;
+  ground.cuts = new Set(ok); heights.set(shape(ground.cuts)); ground.version++;
+}
+/** 追加で開拓すると、どれだけの土をけずるか（立方メートル） */
+export function digVolume(more) {
+  const h = shape(new Set([...ground.cuts, ...more])); let v = 0;
+  for (let k = 0; k < h.length; k++) v += heights[k] - h[k];
+  return v * CELL * CELL;
+}
+/** 区画の9つの点に、山があるか・平らな所があるか */
+function look(k) {
+  const i = (k % NB) * 2, j = Math.floor(k / NB) * 2; let hill = false, flat = false;
+  for (let b = 0; b < 3; b++) for (let a = 0; a < 3; a++) { const h = heights[(j + b) * R + i + a]; if (h >= 1.2) hill = true; else if (h > -0.5) flat = true; }
+  return { hill, flat };
+}
+/** 開拓できる所か。できない時は理由を返す（pick=えらんでいる区画） */
+export function digCheck(k, land, pick) {
+  const c = blockCenter(k);
+  if (!inMap(c.x, c.z)) return '街の外は開拓できないよ';
+  if (!look(k).hill) return 'ここは、もう平らだよ';
+  if (![-1, 1].every(a => [-1, 1].every(b => land.owned(c.x + a * (DIG / 2 - 2), c.z + b * (DIG / 2 - 2))))) return 'まだ買っていない土地だよ。先に「土地」で買ってね';
+  if (look(k).flat || [k - 1, k + 1, k - NB, k + NB].some(n => pick.has(n) || ground.cuts.has(n))) return '';
+  return '山のふもとから、順番に開拓してね';
+}

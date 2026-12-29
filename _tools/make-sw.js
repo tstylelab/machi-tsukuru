@@ -3,7 +3,12 @@
 const fs = require('fs'), path = require('path'), crypto = require('crypto');
 const root = path.resolve(__dirname, '..'), list = d => fs.readdirSync(path.join(root, d)).sort().map(f => `${d}/${f}`);
 const files = ['index.html', 'style.css', 'manifest.webmanifest', ...list('js'), ...list('lib').filter(f => f.endsWith('.js')), ...list('icons')];
-const h = crypto.createHash('sha1'); for (const f of files) { let d = fs.readFileSync(path.join(root, f)); if (!f.endsWith('.png')) d = Buffer.from(d.toString('utf8').replace(/\r\n/g, '\n')); h.update(f).update(d); }
+// 版の日時。中身が変わった時だけ新しくする
+const norm = f => { const d = fs.readFileSync(path.join(root, f)); return f.endsWith('.png') ? d : Buffer.from(d.toString('utf8').replace(/\r\n/g, '\n')); };
+const vf = path.join(root, 'js/version.js'), body = crypto.createHash('sha1'); for (const f of files) if (f !== 'js/version.js') body.update(f).update(norm(f));
+const mark = body.digest('hex').slice(0, 10);
+if (!fs.existsSync(vf) || !fs.readFileSync(vf, 'utf8').includes(mark)) { const d = new Date(Date.now() + 9 * 3600e3).toISOString(); fs.writeFileSync(vf, `// _tools/make-sw.js が作る（${mark}）\nexport const VERSION = '${d.slice(0, 10)} ${d.slice(11, 16)}';\n`); if (!files.includes('js/version.js')) files.push('js/version.js'); }
+const h = crypto.createHash('sha1'); for (const f of files) h.update(f).update(norm(f));
 fs.writeFileSync(path.join(root, 'sw.js'), `// このファイルは _tools/make-sw.js が作る（手で直さない）。ゲームを端末に入れておき、電波がなくても開けるようにする
 const NAME = 'machi-${h.digest('hex').slice(0, 10)}';
 const FILES = ${JSON.stringify(['./', ...files.filter(f => f !== 'index.html')])};

@@ -1,6 +1,6 @@
 // 3D表示。同じ形はまとめて1回で描く（InstancedMesh）ので、街が大きくなっても軽い
 import * as THREE from '../lib/three.module.js';
-import { heightGrid, heightAt, fbm, isFlat, isWater, HALF, WATER_Y } from './terrain.js';
+import { heightGrid, heightAt, fbm, isFlat, isWater, HALF, WATER_Y, natural, blockCenter, DIG } from './terrain.js';
 import { ROAD, pointAt } from './roads.js';
 import { LOT_W, LOT_D } from './buildings.js';
 import { TILE, NT } from './land.js';
@@ -204,20 +204,17 @@ export class View {
   makeTerrain() {
     const { heights, n, cell, half } = heightGrid();
     const g = new THREE.BufferGeometry(), N1 = n + 1;
-    const pos = new Float32Array(N1 * N1 * 3), col = new Float32Array(N1 * N1 * 3), idx = [], K = 5, part = Array.from({ length: K * K }, () => []);
-    const grass = C(0x8fae62), grass2 = C(0x7b9f58), forest = C(0x4c7247), forest2 = C(0x3d6241), rock = C(0x8d8676), sand = C(0xd9cba0), bed = C(0x6d8a80), c = new THREE.Color();
+    const pos = new Float32Array(N1 * N1 * 3), col = new Float32Array(N1 * N1 * 3), F = this.landTone = new Float32Array(N1 * N1), idx = [], K = 5, part = Array.from({ length: K * K }, () => []);
+    const P = this.landPaint = { grass: C(0x8fae62), soil: C(0xb29c70), cliff: C(0xa58d6b), cliff2: C(0x7f9158), grass2: C(0x7b9f58), forest: C(0x4c7247), forest2: C(0x3d6241), rock: C(0x8d8676), sand: C(0xd9cba0), bed: C(0x6d8a80), c: new THREE.Color() };
     for (let j = 0; j < N1; j++) for (let i = 0; i < N1; i++) {
       const k = j * N1 + i, x = i * cell - half, z = j * cell - half, h = heights[k];
       pos.set([x, h, z], k * 3);
-      const f = fbm(x / 70 + 20, z / 70);
-      if (h < -0.6) c.copy(sand).lerp(bed, smooth(-0.6, -4, h));
-      else if (h < 1.2) c.copy(grass).lerp(grass2, smooth(0.35, 0.65, f));
-      else c.copy(grass2).lerp(f > 0.5 ? forest : forest2, smooth(1, 14, h)).lerp(rock, smooth(190, 270, h));
+      F[k] = fbm(x / 70 + 20, z / 70); const c = this.landColor(k, h);
       col.set([c.r, c.g, c.b], k * 3);
       if (i < n && j < n) { const t = [k, k + N1, k + 1, k + 1, k + N1, k + N1 + 1]; idx.push(...t); part[Math.floor(j / n * K) * K + Math.floor(i / n * K)].push(...t); }
     }
     g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setAttribute('color', new THREE.BufferAttribute(col, 3));
-    g.setIndex(idx); g.computeVertexNormals();
+    g.setIndex(idx); g.computeVertexNormals(); this.terra = g;
     // 25枚に分けて、画面の外の地形は描かない
     for (const ix of part) {
       const p = new THREE.BufferGeometry(), box = new THREE.Box3(), v = new THREE.Vector3();
@@ -240,6 +237,43 @@ export class View {
     const fuji = new THREE.Mesh(m.build(), new THREE.MeshLambertMaterial({ vertexColors: true, fog: false }));
     fuji.position.set(-900, 0, -4300); this.fuji = fuji;
     this.scene.add(fuji);
+  }
+
+  landColor(k, h) {
+    const P = this.landPaint, c = P.c, f = this.landTone[k];
+    if (h < -0.6) return c.copy(P.sand).lerp(P.bed, smooth(-0.6, -4, h));
+    if (h < natural[k] - 0.5) return h < 1.2 ? c.copy(P.soil).lerp(P.grass, 0.25 + 0.5 * smooth(0.35, 0.65, f)) : c.copy(P.cliff).lerp(P.cliff2, smooth(0.42, 0.6, f)); // 開拓した土地と、けずった斜面
+    if (h < 1.2) return c.copy(P.grass).lerp(P.grass2, smooth(0.35, 0.65, f));
+    return c.copy(P.grass2).lerp(f > 0.5 ? P.forest : P.forest2, smooth(1, 14, h)).lerp(P.rock, smooth(190, 270, h));
+  }
+  /** 山を開拓した時だけ、地形と山の木を作り直す */
+  updateTerrain() {
+    const { heights } = heightGrid(), p = this.terra.attributes.position, q = this.terra.attributes.color;
+    for (let k = 0; k < heights.length; k++) { p.array[k * 3 + 1] = heights[k]; const c = this.landColor(k, heights[k]); q.array[k * 3] = c.r; q.array[k * 3 + 1] = c.g; q.array[k * 3 + 2] = c.b; }
+    this.terra.computeVertexNormals(); p.needsUpdate = q.needsUpdate = this.terra.attributes.normal.needsUpdate = true;
+    for (const t of [...this.hills, ...this.trees]) t.dug = heightAt(t.x, t.z) < t.y - 0.3;
+    this.hillTrees();
+  }
+  /** 開拓できる所（黄色）と、えらんだ所（オレンジ）を、山の表面に色で出す */
+  setDig(can, pick) {
+    if (this.digMesh) { this.scene.remove(this.digMesh); this.digMesh.geometry.dispose(); this.digMesh.material.dispose(); this.digMesh = null; }
+    if (!can || !can.length && !pick.size) return;
+    const G = new Geo(), y1 = C(0xf5c518), y2 = C(0xf0641e), H = DIG / 2, up = [0, 1, 0], v = (x, z) => [x, Math.max(heightAt(x, z), 0) + 1.2, z];
+    const put = (k, col) => { const c = blockCenter(k), m = 1.5; for (const a of [-1, 0]) for (const b of [-1, 0]) { const x0 = c.x + a * H + (a ? m : 0), x1 = c.x + (a + 1) * H - (a ? 0 : m), z0 = c.z + b * H + (b ? m : 0), z1 = c.z + (b + 1) * H - (b ? 0 : m); G.quad(v(x0, z1), v(x1, z1), v(x1, z0), v(x0, z0), col, up); } };
+    for (const k of can) if (!pick.has(k)) put(k, y1);
+    for (const k of pick) put(k, y2);
+    this.digMesh = new THREE.Mesh(G.build(), new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.55, depthWrite: false, side: THREE.DoubleSide }));
+    this.digMesh.renderOrder = 8; this.scene.add(this.digMesh);
+  }
+  /** 画面の場所 → 山の表面の場所（ふつうの ground は高さ0の地面を調べる） */
+  hill(px, py) {
+    const v = new THREE.Vector3(px / window.innerWidth * 2 - 1, -(py / window.innerHeight) * 2 + 1, 0.5).unproject(this.camera), o = this.camera.position, d = v.sub(o).normalize();
+    for (let t = 0, last = 0; t < 4000; last = t, t += 6) {
+      if (o.y + d.y * t > heightAt(o.x + d.x * t, o.z + d.z * t)) continue;
+      let a = last, b = t; for (let i = 0; i < 8; i++) { const m = (a + b) / 2; if (o.y + d.y * m > heightAt(o.x + d.x * m, o.z + d.z * m)) a = m; else b = m; }
+      return { x: o.x + d.x * b, z: o.z + d.z * b };
+    }
+    return null;
   }
 
   makeBatches() {
@@ -325,15 +359,15 @@ export class View {
       if (x !== null) this.trees.push({ x, z, y: 0, hill: false, kind: 'sakura', size: 7 + rnd(z + sd) * 2.5, tone: 0.94 + rnd(z) * 0.12 });
     }
   }
-  /** 山の木は変わらないので、最初に1回だけならべる */
+  /** 山の木は、最初と、山を開拓した時だけならべる */
   hillTrees() {
     const B = this.b; B.hill.begin(); B.cone.begin();
-    for (const t of this.trees) if (t.hill) {
+    if (!this.hills) { this.hills = this.trees.filter(t => t.hill); this.trees = this.trees.filter(t => !t.hill); }
+    for (const t of this.hills) if (!t.dug) {
       const s = t.size, k = t.tone, c = t.kind === 'cone', a = rnd(t.x), q = c ? [0.075 * k, 0.17 * k, 0.085 * k] : [0.15 * k, 0.29 * k, 0.09 * k];
       B[c ? 'cone' : 'hill'].add(t.x, t.y, t.z, s * (c ? 0.8 : 0.95), s, s * (c ? 0.8 : 0.95), a, Math.sqrt(1 - a * a), ...q);
     }
     B.hill.end(); B.cone.end();
-    this.trees = this.trees.filter(t => !t.hill);
   }
   /** 道や建物のある場所の田んぼと木は消す。道との重なりは、道が変わった時だけ調べ直す */
   placeNature(roads, lots) {
@@ -351,7 +385,7 @@ export class View {
       if (!hit) B.field.add(f.x, Y.field, f.z, 41, 1, 31, 0, 1, f.tone, f.tone, f.tone);
     }
     for (const t of this.trees) {
-      if (t.cut || used(t.x, t.z, 4)) continue;
+      if (t.cut || t.dug || used(t.x, t.z, 4)) continue;
       const s = t.size, k = t.tone;
       const [r, g, b] = t.kind === 'leaf' ? [0.15 * k, 0.29 * k, 0.09 * k] : [k, k, k];
       B[t.kind].add(t.x, t.y, t.z, s * 0.95, s, s * 0.95, rnd(t.x), Math.sqrt(1 - rnd(t.x) ** 2), r, g, b);
