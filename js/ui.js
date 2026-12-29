@@ -67,6 +67,11 @@ export class UI {
     }
     const load = document.createElement('button'); load.className = 'btn'; load.style.color = 'var(--ink)'; load.textContent = 'ファイルから読みこむ';
     load.onclick = () => $('file').click(); box.append(load);
+    if (this.W.install) {
+      const app = document.createElement('button'); app.className = 'btn app'; app.textContent = 'ホーム画面にアプリとして入れる';
+      app.onclick = async () => { const p = this.W.install; this.W.install = null; try { await p.prompt(); await p.userChoice; } catch (e) { console.warn(e); } this.title(); };
+      box.append(app);
+    }
   }
   askName(n) {
     this.panel(`<h2>街の名前を決めよう</h2><input type="text" id="nm" maxlength="14" placeholder="例：みどり市" autocomplete="off"><p>※本当の名前や住所は入れないでね</p><div class="row foot"><button class="btn" data-x>やめる</button><button class="btn main" id="ok">はじめる</button></div>`);

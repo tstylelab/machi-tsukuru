@@ -125,5 +125,16 @@ addEventListener('resize', () => W.view.resize());
 document.addEventListener('visibilitychange', () => { if (document.hidden) W.saveNow(); last = performance.now(); });
 addEventListener('pagehide', () => W.saveNow());
 window.MACHI = W; // 動作確認用
+
+// ホーム画面に置いて、アプリのように使うための準備
+const again = () => { if (!W.playing && document.getElementById('panel').hidden) ui.title(); };
+addEventListener('beforeinstallprompt', e => { e.preventDefault(); W.install = e; again(); });
+addEventListener('appinstalled', () => { W.install = null; again(); });
+if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.search === '?sw')) {
+  const had = !!navigator.serviceWorker.controller;
+  navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).catch(e => console.warn('電波なしの準備ができませんでした', e));
+  navigator.serviceWorker.addEventListener('controllerchange', () => { if (had) ui.toast('新しい版がとどきました。次に開いた時から使えます', 5000); });
+  if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {}); // 街のデータが自動で消されにくくなる
+}
 ui.title();
 requestAnimationFrame(frame);
