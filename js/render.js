@@ -956,6 +956,11 @@ export class View {
         cam.lookAt(cam.position.x + gx * 30, cam.position.y + (t.kind === 'plane' ? -7 * Math.min(1, t.y / 60) : 0) + r.up * 20, cam.position.z + gz * 30);
       } else if (r.inside) { cam.position.set(cx + t.dx * E.eye, y + E.up + tan * E.eye, cz + t.dz * E.eye); cam.lookAt(cam.position.x + fx * 30, cam.position.y + r.up * 20 + tan * 30 - (t.kind === 'plane' ? 5 * Math.min(1, t.y / 60) : 0), cam.position.z + fz * 30); }
       else { cam.position.set(cx - fx * E.back, y + E.high + r.up * E.back * .7, cz - fz * E.back); if (t.kind === 'plane') cam.position.y = Math.max(cam.position.y, 4); cam.lookAt(cx + fx * 8, y + (t.kind === 'plane' ? 4 : 1.6), cz + fz * 8); }
+      if (t.kind === 'plane' && r.inside) { // 機体がかたむいたら、目の場所もいっしょにかたむける（かたむけないと、機体の中に入ってしまう）
+        const q = this.seatV || (this.seatV = new THREE.Vector3()), e = this.seatE || (this.seatE = new THREE.Euler()), sd = this.port && this.port.turn > 0 ? -1 : 1;
+        q.set(r.inside === 2 ? E.side * sd : 0, r.inside === 2 ? E.up - .9 : E.up, r.inside === 2 ? E.eye * .6 : E.eye).applyEuler(e.set(-(t.pitch || 0), Math.atan2(t.dx, t.dz), t.bank || 0, 'YXZ'));
+        cam.position.set(t.x + q.x, y + q.y, t.z + q.z);
+      }
       r.dark = t.kind === 'train' && heightAt(t.x, t.z) > y + 6;
       cam.near = 0.4;
     } else {
