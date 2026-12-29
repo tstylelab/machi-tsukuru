@@ -3,6 +3,8 @@ import * as THREE from '../lib/three.module.js';
 import { heightGrid, heightAt, fbm, isFlat, isWater, HALF, WATER_Y } from './terrain.js';
 import { ROAD, pointAt } from './roads.js';
 import { LOT_W, LOT_D } from './buildings.js';
+import { TILE, NT } from './land.js';
+import { PC } from './sim.js';
 
 const Y = { field: 0.05, pad: 0.09, walk: 0.13, road: 0.17, mark: 0.21, shade: 0.27, heat: 0.3, plan: 0.5 };
 const C = h => new THREE.Color(h);
@@ -109,6 +111,7 @@ function wallMaterial(night) {
       .replace('#include <color_fragment>', `#include <color_fragment>
       vec3 glow = vec3(0.);
       int st = int(vStyle.x + .5);
+      float sd = abs(vStyle.y); // 停電中の建物はマイナスの番号
       bool side = abs(vN0.x) > .5;
       if (abs(vN0.y) < .5 && st > 0) {
         float W = side ? vS.z : vS.x, u = (side ? vL.z : vL.x) + W * .5, y = vL.y;
@@ -120,7 +123,7 @@ function wallMaterial(night) {
         vec2 b = st == 3 ? vec2(.93, .92) : st == 4 ? vec2(.8, .82) : vec2(.76, .82);
         float win = box2(f, a, b, w * .7), avg = (b.x - a.x) * (b.y - a.y);
         win = mix(win, avg, far);
-        float r = h21(id + vStyle.y + (side ? 17. : 0.) + (vN0.x + vN0.z) * 3.);
+        float r = h21(id + sd + (side ? 17. : 0.) + (vN0.x + vN0.z) * 3.);
         vec3 glass = st == 3 ? vec3(.10, .2, .28) : vec3(.12, .17, .22);
         glass *= .75 + .6 * r;
         // ベランダ（マンションの正面）
@@ -134,7 +137,7 @@ function wallMaterial(night) {
         // お店：1階は大きなガラス、その上に色つきの看板
         if (st == 5) {
           float ground = 1. - step(2.7, y), sign = step(2.7, y) * (1. - step(3.7, y));
-          vec3 sc = .5 + .5 * cos(6.2831 * (vStyle.y * .137 + vec3(0., .33, .67)));
+          vec3 sc = .5 + .5 * cos(6.2831 * (sd * .137 + vec3(0., .33, .67)));
           if (vN0.z > .5) {
             win = mix(win * step(3.7, y), .92 * step(.3, y), ground);
             diffuseColor.rgb = mix(diffuseColor.rgb, sc * .8 + .08, sign);
@@ -147,7 +150,7 @@ function wallMaterial(night) {
         lit = mix(lit, .5, far);
         if (st != 4) glow += win * lit * uNight * mix(vec3(1., .78, .45), vec3(.95, .95, .85), step(.75, r)) * .85;
       }`)
-      .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n totalEmissiveRadiance += glow;');
+      .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n totalEmissiveRadiance += glow * (vStyle.y < -.5 ? 0. : 1.);');
   };
   return m;
 }
@@ -268,6 +271,8 @@ export class View {
     const pole = new Geo(), wood = C(0x8d8a84);
     pole.box(0, 0, 0, .3, 9.5, .3, wood); pole.box(0, 8.6, 0, 2.4, .16, .16, wood); pole.box(0, 7.8, 0, 1.8, .14, .14, wood); pole.box(.42, 6.4, 0, .6, 1, .6, C(0xa9adb0));
 
+    const rotor = new Geo(); // 風車の羽根3まい
+    for (let i = 0; i < 3; i++) { const a = i * Math.PI * 2 / 3, c = Math.cos(a), s = Math.sin(a), p = (r, w) => [c * r - s * w, s * r + c * w, 0]; for (const n of [[0, 0, 1], [0, 0, -1]]) { const q = [p(0, -0.5), p(3, -1), p(15, -0.2), p(15, 0.2), p(3, 0.6)]; if (n[2] < 0) q.reverse(); rotor.tri(q[0], q[1], q[2], W, n); rotor.tri(q[0], q[2], q[3], W, n); rotor.tri(q[0], q[3], q[4], W, n); } }
     const V = this.vert, P = this.plain;
     this.b = {
       wall: new Batch(this, box, this.wall, { shade: true, style: true, cap: 1024 }),
@@ -279,6 +284,9 @@ export class View {
       leaf: new Batch(this, leaf, P, { shade: true, cap: 1024 }),
       sakura: new Batch(this, leaf, this.sakuraMat = new THREE.MeshLambertMaterial(), { shade: true, cap: 256 }),
       hill: new Batch(this, leaf, P, { cap: 1024 }),
+      green: new Batch(this, leaf, P, { shade: true, cap: 64 }),
+      rotor: new Batch(this, rotor.build(), P, { cap: 32 }),
+      puff: new Batch(this, new THREE.IcosahedronGeometry(0.5, 1), new THREE.MeshLambertMaterial({ transparent: true, opacity: 0.32, depthWrite: false }), { cap: 192 }),
       cone: new Batch(this, cone, P, { cap: 2048 }),
       trunk: new Batch(this, trunk, new THREE.MeshLambertMaterial({ color: 0x6b5442 }), { cap: 2048 }),
       pole: new Batch(this, pole.build(), V, { shade: true, cap: 256 }),
@@ -495,11 +503,15 @@ export class View {
 
   // ---------- 建物 ----------
   setLots(lots) {
-    const B = this.b, K = ['wall', 'gable', 'tube', 'pad', 'zone'];
+    const B = this.b, K = ['wall', 'gable', 'tube', 'pad', 'zone', 'green'];
     for (const k of K) B[k].begin();
-    const zc = { 0: [.95, .95, .95], 1: [.2, .62, .22], 2: [.12, .4, .85], 3: [.9, .6, .06] };
+    this.stacks = []; this.mills = [];
+    const zc = { 0: [.95, .95, .95], 1: [.2, .62, .22], 2: [.12, .4, .85], 3: [.9, .6, .06], 4: [.5, .25, .7] };
     for (const l of lots.list) {
-      if (this.zoneMode || (l.zone && !l.b)) {
+      if (this.layer === 'util' && l.b) {
+        const b = l.b, c = l.zone === 4 ? (b.broken ? [.9, .1, .1] : [.5, .25, .7]) : b.dark && b.dry ? [.45, .02, .1] : b.dark ? [.95, .5, .02] : b.dry ? [.1, .3, .95] : [.12, .6, .25];
+        B.zone.add(l.x, Y.pad + 0.03, l.z, LOT_W - 0.6, 1, LOT_D + 6, l.dx, l.dz, ...c);
+      } else if (this.zoneMode || (l.zone && !l.b)) {
         const c = zc[l.zone], k = this.zoneMode ? 1 : 0.8;
         if (!l.b || this.zoneMode) B.zone.add(l.x, Y.pad + 0.03, l.z, LOT_W - 1.2, 1, LOT_D - 1.2, l.dx, l.dz, c[0] * k, c[1] * k, c[2] * k);
       }
@@ -511,9 +523,10 @@ export class View {
   building(l) {
     const B = this.b, b = l.b, s = b.seed, rx = l.dz, rz = -l.dx; // rx,rz=右向き
     const at = (r, f) => [l.x + rx * r + l.dx * f, l.z + rz * r + l.dz * f];
-    const wall = (r, f, y, w, h, d, c, st) => { const p = at(r, f); B.wall.add(p[0], y, p[1], w, h, d, l.dx, l.dz, c[0], c[1], c[2], st, s % 61); };
+    const wall = (r, f, y, w, h, d, c, st) => { const p = at(r, f); B.wall.add(p[0], y, p[1], w, h, d, l.dx, l.dz, c[0], c[1], c[2], st, b.dark ? -(s % 61) - 1 : s % 61); };
     const roof = (r, f, y, w, h, d, c, turn) => { const p = at(r, f); B.gable.add(p[0], y, p[1], turn ? d : w, h, turn ? w : d, turn ? rx : l.dx, turn ? rz : l.dz, c[0], c[1], c[2]); };
     const pad = c => B.pad.add(l.x, Y.pad, l.z, LOT_W, 1, LOT_D + 9.9, l.dx, l.dz, ...c);
+    if (l.zone === 4) return this.facility(l, { at, wall, roof, pad });
     // 工事中
     if (b.build < 1) {
       pad([.42, .36, .27]);
@@ -558,11 +571,80 @@ export class View {
       else {
         const big = b.lv === 2, h = big ? 13 : 8.5;
         wall(-1, -1, 0, 13.5, h, 17, c, 4); roof(-1, -1, h, 14, 2.4, 17.6, rc, true);
-        const [x, z] = at(6.7, -6); B.tube.add(x, 0, z, 2, big ? 30 : 20, 2, l.dx, l.dz, .75, .73, .7);
+        const [x, z] = at(6.7, -6); if (b.occ > 1) this.stacks.push([x, big ? 30 : 20, z, big ? 1.3 : 0.9]); B.tube.add(x, 0, z, 2, big ? 30 : 20, 2, l.dx, l.dz, .75, .73, .7);
         B.tube.add(x, big ? 26 : 17, z, 2.08, 2, 2.08, l.dx, l.dz, .7, .13, .09);
         if (big) { const [u, w] = at(6.4, 3); B.tube.add(u, 0, w, 3.4, 8, 3.4, l.dx, l.dz, .85, .86, .86); }
       }
     }
+  }
+
+  /** 施設の形 */
+  facility(l, { at, wall, roof, pad }) {
+    const B = this.b, k = l.f, tube = (r, f, y, w, h, c) => { const [x, z] = at(r, f); B.tube.add(x, y, z, w, h, w, l.dx, l.dz, ...c); };
+    const tree = (r, f, s) => { const [x, z] = at(r, f); B.green.add(x, 0, z, s, s, s, l.dx, l.dz, .13, .28, .08); tube(r, f, 0, .5, s * .35, [.2, .13, .09]); };
+    const red = [.6, .05, .03], conc = [.6, .61, .6], run = !l.b.broken;
+    if (k === 'solar') { pad([.34, .4, .24]); for (const f of [-7, -3, 1, 5]) { wall(0, f, .9, 14.5, .18, 2.7, [.02, .05, .16], 0); for (const r of [-5.5, 0, 5.5]) wall(r, f, 0, .25, .9, .25, conc, 0); } wall(6, 8.4, 0, 2.4, 2.2, 1.8, conc, 0); }
+    else if (k === 'wind') { pad([.3, .42, .2]); tube(0, -2, 0, 2, 42, [.85, .86, .87]); wall(0, -1.6, 41, 1.8, 2, 4.6, [.85, .86, .87], 0); const [x, z] = at(0, 1); this.mills.push([x, 42, z, l.dx, l.dz, run]); }
+    else if (k === 'fire' || k === 'gas') {
+      const big = k === 'gas', h = big ? 19 : 12; pad([.34, .34, .33]);
+      wall(-2, -1, 0, 11.5, h, 15, [.45, .52, .56], 4); wall(-2, -1, h, 7, big ? 5 : 3, 8, [.36, .42, .46], 0); wall(-2, 7.4, 0, 8, 4, 2.6, [.6, .58, .52], 1);
+      for (const f of big ? [-6.5, .5] : [-5]) { const H = big ? 58 : 36; tube(6, f, 0, 3, H, [.8, .79, .77]); for (const y of [H - 4, H - 12]) tube(6, f, y, 3.06, 3.4, red); if (run) { const [x, z] = at(6, f); this.stacks.push([x, H, z, big ? 2.4 : 1.8]); } }
+    } else if (k === 'tower') { pad([.4, .42, .36]); for (const [r, f] of [[-3, -5], [3, -5], [-3, 1], [3, 1]]) wall(r, f, 0, .6, 14, .6, conc, 0); tube(0, -2, 0, 1.6, 14, conc); tube(0, -2, 14, 11, 6.5, [.5, .68, .76]); tube(0, -2, 20.5, 9, 1, [.4, .55, .62]); }
+    else if (k === 'plant') { pad([.42, .43, .4]); for (const r of [-4, 4]) for (const f of [-5.5, 2]) { wall(r, f, 0, 7, 1.1, 6.5, conc, 0); wall(r, f, 1.1, 6.2, .06, 5.7, [.06, .3, .42], 0); } wall(0, 7.6, 0, 12, 4.6, 3.4, [.72, .74, .74], 1); }
+    else if (k === 'park') { pad([.22, .42, .12]); for (const [r, f, s] of [[-6, -7, 7], [5.5, -7.5, 6], [-6.3, 1, 5.5], [6.2, 5.5, 6], [0, -8.2, 5]]) tree(r, f, s); tube(1, -1.5, .02, 6, .18, [.12, .36, .46]); wall(-3, 5.5, 0, 2.6, .5, .6, [.35, .2, .1], 0); wall(4, 3, 0, .3, 2.6, .3, [.75, .2, .1], 0); wall(4, 0.6, 0, .3, 2.6, .3, [.75, .2, .1], 0); { const [x, z] = at(4, 1.8); B.wall.add(x, 2.5, z, .3, .3, 2.7, l.dx, l.dz, .75, .2, .1, 0, 0); } }
+    else { pad([.45, .43, .36]); for (const r of [-2.6, 2.6]) tube(r, 7, 0, .7, 5.4, red); wall(0, 7, 5.3, 8, .6, .8, red, 0); wall(0, 7, 4, 5.6, .4, .5, red, 0); wall(0, -4.5, 0, 7.5, .8, 7, [.5, .48, .44], 0); wall(0, -4.5, .8, 6, 3, 5, [.45, .2, .1], 0); roof(0, -4.5, 3.8, 9, 2.8, 8.4, [.09, .12, .12]); for (const [r, f, s] of [[-6.3, -7, 8], [6.3, -7.5, 8.5], [-6.5, 1, 6.5], [6.6, 0, 6]]) tree(r, f, s); }
+  }
+
+  /** けむりと風車：動く物はこれだけ別に、毎コマならべる */
+  setAlive(t) {
+    const { puff, rotor } = this.b, show = this.cam.dist < 900 || this.ride;
+    puff.begin(); rotor.begin();
+    if (show && this.stacks) {
+      const step = Math.ceil(this.stacks.length / 60) || 1;
+      for (let i = 0; i < this.stacks.length; i += step) { const [x, y, z, s] = this.stacks[i]; for (let k = 0; k < 3; k++) { const u = (t * 0.16 + k / 3 + i * 0.37) % 1, w = s * (1.6 + u * 4) * (u > 0.8 ? (1 - u) * 5 : 1); puff.add(x + u * 9, y + 1 + u * 15, z - u * 5, w, w, w, 0, 1, .62, .62, .62); } }
+    }
+    for (const [x, y, z, dx, dz, run] of this.mills || []) {
+      rotor.add(x, y, z, 1, 1, 1, dx, dz, .9, .91, .92);
+      const a = run ? t * 1.3 + x : x, c = Math.cos(a), s = Math.sin(a), m = rotor.mesh.instanceMatrix.array, o = (rotor.n - 1) * 16;
+      m[o] = dz * c; m[o + 1] = s; m[o + 2] = -dx * c; m[o + 4] = -dz * s; m[o + 5] = c; m[o + 6] = dx * s;
+    }
+    puff.end(); rotor.end(); puff.mesh.renderOrder = 7;
+  }
+
+  /** 買った土地の境目（黄色い線）と、土地を買う時の色 */
+  setLand(land, show) {
+    for (const m of this.landMesh || []) { this.scene.remove(m); m.geometry.dispose(); m.material.dispose(); }
+    const G = new Geo(), H = new Geo(), yel = C(0xf5c518), blue = C(0x2f7fe0), gray = C(0x31404f), has = (i, j) => i >= 0 && j >= 0 && i < NT && j < NT && land.own[j * NT + i];
+    const y = (x, z) => Math.max(heightAt(x, z), WATER_Y) + 0.45;
+    const wallLine = (x0, z0, x1, z1) => {
+      const n = 25, w = show ? 3.2 : 1.6, px = z1 === z0 ? 0 : w / 2, pz = z1 === z0 ? w / 2 : 0;
+      for (let i = 0; i < n; i++) { if (i % 2 && !show) continue; const a = lerp(x0, x1, i / n), b = lerp(z0, z1, i / n), c = lerp(x0, x1, (i + 1) / n), d = lerp(z0, z1, (i + 1) / n), ya = y(a, b), yb = y(c, d); H.quad([a - px, ya, b + pz], [c - px, yb, d + pz], [c + px, yb, d - pz], [a + px, ya, b - pz], yel, [0, 1, 0]); }
+    };
+    for (let j = 0; j < NT; j++) for (let i = 0; i < NT; i++) {
+      const x = i * TILE - HALF, z = j * TILE - HALF;
+      if (has(i, j)) { if (!has(i - 1, j)) wallLine(x, z, x, z + TILE); if (!has(i + 1, j)) wallLine(x + TILE, z, x + TILE, z + TILE); if (!has(i, j - 1)) wallLine(x, z, x + TILE, z); if (!has(i, j + 1)) wallLine(x, z + TILE, x + TILE, z + TILE); }
+      else if (show) G.flat({ x: x + 4, z: z + 4 }, { x: x + TILE - 4, z: z + 4 }, { x: x + TILE - 4, z: z + TILE - 4 }, { x: x + 4, z: z + TILE - 4 }, 1, land.canBuy(j * NT + i) ? blue : gray);
+    }
+    const mat = (o, d) => new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide, transparent: true, opacity: o, depthWrite: false, depthTest: d });
+    this.landMesh = [new THREE.Mesh(H.build(), mat(0.9, true))];
+    if (show) this.landMesh.push(new THREE.Mesh(G.build(), mat(0.34, false)));
+    for (const m of this.landMesh) { m.renderOrder = 8; m.frustumCulled = false; this.scene.add(m); }
+  }
+
+  /** 空気のよごれを、地面に色でかさねる */
+  setAir(air) {
+    if (!this.airMesh) {
+      this.airTex = new THREE.DataTexture(new Uint8Array(PC * PC * 4), PC, PC); this.airTex.magFilter = this.airTex.minFilter = THREE.LinearFilter;
+      const p = new THREE.PlaneGeometry(HALF * 2, HALF * 2); p.rotateX(-Math.PI / 2); // 画像の1行目が北になるように上下を入れかえる
+      const uv = p.attributes.uv; for (let i = 0; i < uv.count; i++) uv.setY(i, 1 - uv.getY(i));
+      this.airMesh = new THREE.Mesh(p, new THREE.MeshBasicMaterial({ map: this.airTex, transparent: true, depthWrite: false, depthTest: false })); this.airMesh.renderOrder = 6;
+      this.scene.add(this.airMesh);
+    }
+    this.airMesh.visible = !!air;
+    if (!air) return;
+    const d = this.airTex.image.data;
+    for (let i = 0; i < PC * PC; i++) { const v = Math.min(1, Math.max(0, air[i] - 1.5) / 32); d[i * 4] = 150 + 60 * v; d[i * 4 + 1] = 130 - 100 * v; d[i * 4 + 2] = 60 + 60 * v; d[i * 4 + 3] = v > 0 ? 70 + 150 * Math.sqrt(v) : 0; }
+    this.airTex.needsUpdate = true;
   }
 
   // ---------- 車と人 ----------

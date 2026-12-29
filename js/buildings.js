@@ -4,7 +4,19 @@ import { pointAt } from './roads.js';
 
 export const LOT_W = 16, LOT_D = 20, SETBACK = 10; // 道の中心から土地の手前まで10m（大通りに広げてもこわれない）
 export const ZONE = { none: 0, home: 1, shop: 2, factory: 3 };
-export const ZONE_NAME = ['', '住宅', 'お店', '工場'];
+export const ZONE_NAME = ['', '住宅', 'お店', '工場', '施設'];
+
+// 施設。power=電気、water=水（何人ぶんか）、dirty=よごれた空気、happy=まわりの家のうれしさ、r=とどく広さ(m)
+export const FAC = {
+  wind: { name: '風力発電', kind: '電気', cost: 1.3e8, keep: 8e5, power: 700 },
+  solar: { name: '太陽光発電', kind: '電気', cost: 1.8e8, keep: 6e5, power: 1000 },
+  fire: { name: '火力発電所', kind: '電気', cost: 5e8, keep: 1.2e7, power: 7000, dirty: 14 },
+  gas: { name: '大型火力発電所', kind: '電気', cost: 22e8, keep: 4.5e7, power: 36000, dirty: 30, need: 5000 },
+  tower: { name: '給水塔', kind: '水', cost: 0.8e8, keep: 4e5, water: 1500 },
+  plant: { name: '浄水場', kind: '水', cost: 6e8, keep: 9e6, water: 16000, wet: true },
+  park: { name: '公園', kind: 'くらし', cost: 0.25e8, keep: 2e5, happy: 8, r: 130 },
+  shrine: { name: '神社', kind: 'くらし', cost: 0.6e8, keep: 1e5, happy: 6, r: 220 },
+};
 
 // 建物の種類。cap＝住める人数 または 働ける人数
 export const KIND = {
@@ -136,7 +148,7 @@ export class Lots {
   }
   _fits(l) {
     for (const o of this.near(l.x, l.z, 28)) if (overlap(l, o)) return false;
-    for (const c of [l, ...corners(l)]) if (!inMap(c.x, c.z) || !isFlat(c.x, c.z)) return false;
+    for (const c of [l, ...corners(l)]) if (!inMap(c.x, c.z) || !isFlat(c.x, c.z) || (this.roads.land && !this.roads.land.owned(c.x, c.z))) return false;
     return this.clearOfRoads(l);
   }
 
@@ -159,9 +171,11 @@ export class Lots {
     if (n) this.version++;
     return n;
   }
-  clear(l) { l.b = null; l.zone = 0; this.version++; }
+  clear(l) { l.b = null; l.zone = 0; l.f = null; this.version++; }
+  /** 施設を建てる */
+  place(l, f) { l.zone = 4; l.f = f; l.b = newBuilding(0); l.b.build = 1; this.version++; }
 }
 
 export function newBuilding(lv = 0) {
-  return { lv, occ: 0, sat: 60, age: 0, build: 0, seed: Math.floor(Math.random() * 997), late: 1, min: 0, empty: 0 };
+  return { lv, occ: 0, sat: 60, age: 0, build: 0, seed: Math.floor(Math.random() * 997), late: 1, min: 0, empty: 0, dark: false, dry: false, broken: 0 };
 }

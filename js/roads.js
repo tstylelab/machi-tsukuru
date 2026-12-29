@@ -53,7 +53,7 @@ export function pointAt(poly, s, out = {}) {
 }
 
 export class Roads {
-  constructor() { this.nodes = []; this.edges = []; this.version = 0; }
+  constructor() { this.land = null; this.nodes = []; this.edges = []; this.version = 0; }
 
   *liveEdges() { for (const e of this.edges) if (e) yield e; }
 
@@ -153,6 +153,7 @@ export class Roads {
     for (let s = 0; s <= poly.len; s += 5) {
       const p = pointAt(poly, Math.min(s, poly.len));
       if (!inMap(p.x, p.z)) return fail('ここは街の外だよ');
+      if (this.land && !this.land.owned(p.x, p.z)) return fail('まだ買っていない土地だよ');
       if (isMountain(p.x, p.z)) return fail('山には道を作れないよ');
       if (isWater(p.x, p.z)) water += 5;
     }

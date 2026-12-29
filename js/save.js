@@ -1,5 +1,6 @@
 // 街の保存。この端末のブラウザの中だけに保存する（ネットには送らない）
-import { newBuilding } from './buildings.js';
+import { newBuilding, FAC } from './buildings.js';
+import { Land } from './land.js';
 
 const KEY = n => `machi-slot-${n}`;
 const r1 = v => Math.round(v * 100) / 100;
@@ -10,12 +11,13 @@ export function pack(W) {
   const edges = [...R.liveEdges()].map(e => [map.get(e.a), map.get(e.b), r1(e.cx), r1(e.cz), e.type, e.straight ? 1 : 0, e.fixed ? 1 : 0, r1(e.flow[0]), r1(e.flow[1])]);
   const lots = L.list.map(l => {
     const a = [r1(l.x), r1(l.z), Math.round(l.dx * 1e4) / 1e4, Math.round(l.dz * 1e4) / 1e4, l.zone];
-    if (l.b) a.push(l.b.lv, r1(l.b.occ), r1(l.b.sat), l.b.age, r1(l.b.build), l.b.seed, r1(l.b.late), r1(l.b.min));
+    if (l.zone === 4) a.push(l.f, l.b.seed, l.b.broken);
+    else if (l.b) a.push(l.b.lv, r1(l.b.occ), r1(l.b.sat), l.b.age, r1(l.b.build), l.b.seed, r1(l.b.late), r1(l.b.min));
     return a;
   });
   return {
-    app: 'machi', v: 1, at: Date.now(), nodes, edges, lots,
-    city: { name: C.name, money: Math.round(C.money), loan: C.loan, tax: C.tax, month: C.month, hour: C.hour, best: C.best, goal: C.goal, last: C.last, pop: C.pop },
+    app: 'machi', v: 2, at: Date.now(), nodes, edges, lots,
+    city: { name: C.name, money: Math.round(C.money), loan: C.loan, tax: C.tax, month: C.month, hour: C.hour, best: C.best, goal: C.goal, last: C.last, pop: C.pop, clean: C.clean, grace: C.grace, areas: C.areas.map(a => ({ name: a.name, x: r1(a.x), z: r1(a.z) })), land: R.land.list() },
     cam: { ...W.view.want },
   };
 }
@@ -35,22 +37,38 @@ export function unpack(W, d) {
   R.refresh();
   L.list = []; L.hash.clear();
   for (const a of d.lots) {
-    const l = { x: num(a[0], -1100, 1100, 0), z: num(a[1], -1100, 1100, 0), dx: num(a[2], -1, 1, 0), dz: num(a[3], -1, 1, 1), e: -1, s: 0, zone: num(a[4], 0, 3, 0) | 0, b: null };
+    const l = { x: num(a[0], -1100, 1100, 0), z: num(a[1], -1100, 1100, 0), dx: num(a[2], -1, 1, 0), dz: num(a[3], -1, 1, 1), e: -1, s: 0, zone: num(a[4], 0, 4, 0) | 0, b: null };
+    const fac = l.zone === 4;
+    if (fac && !Object.hasOwn(FAC, a[5])) l.zone = 0;
     const r = R.nearestEdge(l.x + l.dx * 20, l.z + l.dz * 20, 3);
     if (!r) continue;
     l.e = r.e.id; l.s = r.s;
-    if (l.zone && a.length > 5) {
+    if (fac && l.zone) { l.f = a[5]; l.b = newBuilding(0); l.b.build = 1; l.b.seed = num(a[6], 0, 997, 1) | 0; l.b.broken = num(a[7], 0, 24, 0) | 0; }
+    else if (l.zone && a.length > 5) {
       l.b = newBuilding(num(a[5], 0, l.zone === 3 ? 2 : 3, 0) | 0);
       l.b.occ = num(a[6], 0, 300, 0); l.b.sat = num(a[7], 0, 100, 60); l.b.age = num(a[8], 0, 1e9, 0); l.b.build = num(a[9], 0, 1, 1); l.b.seed = num(a[10], 0, 997, 1) | 0; l.b.late = num(a[11], 1, 20, 1); l.b.min = num(a[12], 0, 999, 0);
     }
     L._put(l);
   }
+  // 買った土地。前の版の街は、使っている土地を全部持っていることにする
+  const c0 = d.city;
+  if (Array.isArray(c0.land)) R.land = new Land(c0.land.filter(k => Number.isInteger(k) && k >= 0 && k < 25));
+  else {
+    R.land = new Land();
+    for (const l of L.list) if (l.zone) R.land.own[R.land.index(l.x, l.z)] = 1;
+    for (const e of R.liveEdges()) if (!e.fixed && !(e.z0 === 0 && e.z1 === 0 && e.x0 >= 800)) for (const p of e.pts) R.land.own[R.land.index(p.x, p.z)] = 1;
+  }
+  for (const l of L.list) if (!l.zone && !R.land.owned(l.x, l.z)) L._drop(l);
+  L.list = L.list.filter(l => l.alive);
   L.version++;
   const c = d.city, tax = c.tax || {};
   C.name = String(c.name || 'あたらしい街').slice(0, 14);
   C.money = num(c.money, -1e13, 1e14, 0); C.loan = num(c.loan, 0, 1e13, 0);
   C.tax = { home: num(tax.home, 0, 30, 9), shop: num(tax.shop, 0, 30, 9), factory: num(tax.factory, 0, 30, 9) };
   C.month = num(c.month, 0, 1e6, 0) | 0; C.hour = num(c.hour, 0, 23, 7) | 0; C.best = num(c.best, 0, 1e7, 0); C.goal = num(c.goal, 1, 9, 1) | 0; C.last = c.last || null;
+  C.clean = !!c.clean; C.grace = d.v >= 2 ? num(c.grace, 0, 1e6, 0) : C.month + 12;
+  C.areas = (Array.isArray(c.areas) ? c.areas : []).filter(a => a && typeof a === 'object').slice(0, 30).map(a => ({ name: String(a.name || '').slice(0, 10) || '地区', x: num(a.x, -1000, 1000, 0), z: num(a.z, -1000, 1000, 0) }));
+  C.air.fill(0);
   C.scan();
   if (d.cam) for (const k of ['x', 'z', 'dist', 'yaw', 'tilt']) if (Number.isFinite(d.cam[k])) W.view.want[k] = W.view.cam[k] = d.cam[k];
 }

@@ -19,6 +19,11 @@
   <symbol id="i-jam" viewBox="0 0 24 24"><path d="M8 2h8a2 2 0 0 1 2 2v16a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2zm4 2.500a2.300 2.300 0 1 0 0 4.600 2.300 2.300 0 0 0 0-4.600zm0 5.300a2.300 2.300 0 1 0 0 4.600 2.300 2.300 0 0 0 0-4.600zm0 5.300a2.300 2.300 0 1 0 0 4.600 2.300 2.300 0 0 0 0-4.600z"/></symbol>
   <symbol id="i-money" viewBox="0 0 24 24"><path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zM8 6.500l4 5 4-5h2.300l-4 5.200H17V13h-4v1.500h4v1.300h-4V19h-2v-3.200H7v-1.300h4V13H7v-1.300h2.700l-4-5.200z"/></symbol>
   <symbol id="i-car" viewBox="0 0 24 24"><path d="M6.500 5h11l2.500 6 1.500 1.500V19H19v-2H5v2H2.500v-6.500L4 11zm1.300 2-1.500 4h11.400l-1.500-4zM6 13a1.500 1.500 0 1 0 0 3 1.500 1.500 0 0 0 0-3zm12 0a1.500 1.500 0 1 0 0 3 1.500 1.500 0 0 0 0-3z"/></symbol>
+  <symbol id="i-fac" viewBox="0 0 24 24"><path d="M13.500 2 5 13.500h5.500L9 22l9.500-12.500H13z"/></symbol>
+  <symbol id="i-land" viewBox="0 0 24 24"><path d="M3 3h7v7H3zm11 0h7v7h-7zM3 14h7v7H3zm12.500 0h3v2.500H21v3h-2.500V22h-3v-2.500H13v-3h2.500z"/></symbol>
+  <symbol id="i-name" viewBox="0 0 24 24"><path d="M3 3h9l9.500 9.500-9 9L3 12zm4.500 2.500a2 2 0 1 0 0 4 2 2 0 0 0 0-4z"/></symbol>
+  <symbol id="i-map" viewBox="0 0 24 24"><path d="M12 3 1.500 8.500 12 14l10.500-5.500zM4 12l-2.500 1.500L12 19l10.500-5.500L20 12l-8 4.300z"/></symbol>
+  <symbol id="i-undo" viewBox="0 0 24 24"><path d="M9 4v4h5a6.500 6.500 0 0 1 0 13H6v-3h8a3.500 3.500 0 0 0 0-7H9v4L2.500 9.500z"/></symbol>
   <symbol id="i-menu" viewBox="0 0 24 24"><path d="M3 5h18v3H3zm0 5.500h18v3H3zM3 16h18v3H3z"/></symbol>
   <symbol id="i-pause" viewBox="0 0 24 24"><path d="M6 4h4v16H6zm8 0h4v16h-4z"/></symbol>
   <symbol id="i-p1" viewBox="0 0 24 24"><path d="M7 4l12 8-12 8z"/></symbol>
@@ -42,10 +47,13 @@
       <button data-s="2" aria-label="はやい"><svg><use href="#i-p2"/></svg></button>
       <button data-s="4" aria-label="とてもはやい"><svg><use href="#i-p3"/></svg></button>
     </div>
+    <button class="round" id="undo" aria-label="ひとつ前にもどす"><svg><use href="#i-undo"/></svg></button>
     <button class="round" id="menuBtn" aria-label="メニュー"><svg><use href="#i-menu"/></svg></button>
   </header>
 
   <div class="goal" id="goal"><span id="goalText"></span><div class="bar"><i id="goalBar"></i></div></div>
+  <button class="util" id="util"><span>電気<b id="uP"></b></span><span>水<b id="uW"></b></span></button>
+  <div class="labels" id="labels"></div>
   <div class="voices" id="voices"></div>
 
   <div class="want" title="どれだけ必要とされているか">
@@ -56,18 +64,21 @@
 
   <div class="card" id="card" hidden></div>
   <div class="tag" id="tag" hidden></div>
-  <div class="heatkey" id="heatkey" hidden><span>すいている</span><i></i><span>こんでいる</span></div>
 
   <div class="options" id="options" hidden></div>
+  <div class="layers" id="layers" hidden><div class="seg"><button data-l="heat">渋滞</button><button data-l="air">空気のよごれ</button><button data-l="util">電気と水</button><button data-l="">消す</button></div><div class="heatkey" id="heatkey"></div></div>
   <nav id="tools">
     <button data-t="look"><svg><use href="#i-look"/></svg>見る</button>
     <button data-t="road"><svg><use href="#i-road"/></svg>道</button>
     <button data-t="home" class="c1"><svg><use href="#i-home"/></svg>住宅</button>
     <button data-t="shop" class="c2"><svg><use href="#i-shop"/></svg>お店</button>
     <button data-t="factory" class="c3"><svg><use href="#i-factory"/></svg>工場</button>
+    <button data-t="fac" class="c4"><svg><use href="#i-fac"/></svg>施設</button>
+    <button data-t="land"><svg><use href="#i-land"/></svg>土地</button>
+    <button data-t="name"><svg><use href="#i-name"/></svg>地区</button>
     <button data-t="break"><svg><use href="#i-break"/></svg>こわす</button>
     <hr>
-    <button data-a="heat"><svg><use href="#i-jam"/></svg>渋滞</button>
+    <button data-a="layer"><svg><use href="#i-map"/></svg>調べる</button>
     <button data-a="budget"><svg><use href="#i-money"/></svg>お金</button>
     <button data-a="ride"><svg><use href="#i-car"/></svg>乗る</button>
   </nav>

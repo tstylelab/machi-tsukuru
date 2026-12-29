@@ -1,6 +1,7 @@
 // 操作画面：指やマウスの動き、ボタン、お知らせ、お金の画面
 import { ROAD } from './roads.js';
-import { KIND, ZONE_NAME, LOT_W } from './buildings.js';
+import { KIND, FAC, ZONE_NAME } from './buildings.js';
+import { isWater } from './terrain.js';
 import { GOALS } from './sim.js';
 import * as store from './save.js';
 
@@ -16,12 +17,32 @@ export function yen(v) {
 }
 const signed = v => (v >= 0 ? '+' : '') + yen(v);
 
+/** 施設をこわした時など、街の数をすぐ数え直す */
+const C0 = W => W.city.scan();
+
 export class UI {
   constructor(W) {
     this.W = W; this.tool = 'look'; this.roadType = 0; this.curve = false; this.snap = true;
-    this.pts = new Map(); this.op = null; this.plan = null; this.bend = null; this.card = null;
+    this.pts = new Map(); this.op = null; this.plan = null; this.bend = null; this.card = null; this.fac = 'wind'; this.labs = [];
+    try { Object.assign(W, JSON.parse(localStorage.getItem('machi-set') || '{}')); } catch { /* 設定が読めない時は、はじめの設定で動かす */ }
+    if (W.sound === undefined) W.sound = true;
     this.bind();
   }
+
+  keep() { const { sound, always } = this.W; try { localStorage.setItem('machi-set', JSON.stringify({ sound, always })); } catch { /* 保存できなくても遊べる */ } }
+  /** 小さな効果音（その場で作るので、音のファイルはいらない） */
+  beep(kind) {
+    if (!this.W.sound) return;
+    try {
+      const A = this.audio || (this.audio = new AudioContext()); if (A.state === 'suspended') A.resume();
+      ({ build: [330, 440], buy: [523, 659, 784], no: [196, 165], good: [523, 659, 784, 1047], bad: [392, 330], tap: [600] }[kind] || []).forEach((f, i) => {
+        const o = A.createOscillator(), g = A.createGain(), t = A.currentTime + i * 0.09; o.type = 'triangle'; o.frequency.value = f;
+        g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(0.09, t + 0.012); g.gain.exponentialRampToValueAtTime(0.001, t + 0.17);
+        o.connect(g).connect(A.destination); o.start(t); o.stop(t + 0.2);
+      });
+    } catch { /* 音が出せない端末でも遊べる */ }
+  }
+  no(t) { this.beep('no'); this.toast(t); }
 
   // ---------- はじめの画面 ----------
   title() {
@@ -52,9 +73,10 @@ export class UI {
   begin() {
     const W = this.W, C = W.city;
     $('title').hidden = true; $('hud').hidden = false; $('voices').innerHTML = '';
-    this.closeCard(); this.leaveRide(); this.setTool('look'); this.setHeat(false);
+    this.closeCard(); this.leaveRide(); this.setTool('look'); this.setLayer('');
+    if (C.grace > C.month) this.toast('ゲームが新しくなりました！「施設」で、電気と水を用意してね', 6000);
     C.onSay = (t, at, tone) => this.voice(t, at, tone);
-    C.onGoal = g => { this.toast(`人口${g.pop.toLocaleString()}人！「${g.rank}」になりました`, 4500); };
+    C.onGoal = g => { this.toast(`人口${g.pop.toLocaleString()}人！「${g.rank}」になりました`, 4500); this.beep('good'); };
     this.setSpeed(1); this.refresh();
   }
 
@@ -69,11 +91,14 @@ export class UI {
     $('tools').onclick = e => {
       const b = e.target.closest('button'); if (!b) return;
       if (b.dataset.t) this.setTool(b.dataset.t === this.tool ? 'look' : b.dataset.t);
-      if (b.dataset.a === 'heat') this.setHeat(!this.W.view.heat);
+      if (b.dataset.a === 'layer') { const o = $('layers').hidden; this.setLayer(o ? 'heat' : ''); }
       if (b.dataset.a === 'budget') this.budget();
       if (b.dataset.a === 'ride') this.rideAny();
     };
     $('speed').onclick = e => { const b = e.target.closest('button'); if (b) this.setSpeed(+b.dataset.s); };
+    $('layers').onclick = e => { const b = e.target.closest('[data-l]'); if (b) this.setLayer(b.dataset.l); };
+    $('util').onclick = () => this.setLayer(this.W.view.layer === 'util' ? '' : 'util');
+    $('undo').onclick = () => { this.setTool('look'); if (this.W.undo()) { this.beep('tap'); this.toast('ひとつ前にもどしました'); this.refresh(); } else this.no('もどせるものがないよ'); };
     $('moneyChip').onclick = () => this.budget(); $('menuBtn').onclick = () => this.menu();
     $('rideOff').onclick = () => this.leaveRide(); $('rideNext').onclick = () => this.rideAny();
     $('rideView').onclick = () => { const r = this.W.view.ride; if (r) { r.inside = !r.inside; r.look = r.up = 0; } };
@@ -89,7 +114,9 @@ export class UI {
   setTool(t) {
     this.tool = t; this.cancelOp(); this.bend = null; this.closeCard();
     for (const b of $('tools').querySelectorAll('[data-t]')) b.classList.toggle('on', b.dataset.t === t);
-    const z = !!ZONES[t] || t === 'break';
+    const z = !!ZONES[t] || t === 'break' || t === 'fac';
+    this.W.view.landMode = t === 'land'; this.labKey = '';
+    if (t === 'land' && this.W.playing) this.W.view.want.dist = Math.max(this.W.view.want.dist, 1000);
     if (this.W.view.zoneMode !== z) { this.W.view.zoneMode = z; if (this.W.lots) this.W.lots.version++; }
     this.options();
   }
@@ -112,6 +139,13 @@ export class UI {
         b.onclick = () => { const v = +b.dataset.v; if (s.dataset.k === 'type') this.roadType = v; if (s.dataset.k === 'curve') this.curve = !!v; if (s.dataset.k === 'snap') this.snap = !!v; this.options(); };
       }
     } else if (ZONES[t]) o.innerHTML = `<span>道ぞいの土地をなぞって、${ZONE_NAME[ZONES[t]]}の場所を決めよう（無料）</span>`;
+    else if (t === 'land') o.innerHTML = '<span>青い土地をタップすると買えるよ。となりから順番に広げよう</span>';
+    else if (t === 'name') o.innerHTML = '<span>名前をつけたい場所をタップしてね</span>';
+    else if (t === 'fac') {
+      const pop = this.W.city.pop;
+      o.innerHTML = `<div class="facs">${Object.entries(FAC).map(([k, F]) => `<button data-f="${k}" class="${k === this.fac ? 'on' : ''}">${F.name}${F.need > pop ? '🔒' : ''}<small>${yen(F.cost)}・毎月${yen(F.keep)}</small><small>${F.power ? `電気 ${F.power.toLocaleString()}人ぶん` : F.water ? `水 ${F.water.toLocaleString()}人ぶん` : 'まわりの家がうれしい'}${F.dirty ? '・けむり' : ''}${F.wet ? '・川か海の近く' : ''}</small></button>`).join('')}</div>`;
+      for (const b of o.querySelectorAll('[data-f]')) b.onclick = () => { this.fac = b.dataset.f; for (const c of b.parentNode.children) c.classList.toggle('on', c === b); };
+    }
     else if (t === 'break') o.innerHTML = '<span>道や建物をタップでこわす。なぞると区画を消せるよ</span>';
   }
 
@@ -267,8 +301,9 @@ export class UI {
     this.bend = null; this.plan = null; W.view.showPlan(null);
     if (this.tool === 'road') this.options();
     if (!P) return;
-    if (!P.ok) return this.toast(P.reason);
-    if (P.cost > C.money) return this.toast(C.loan < C.loanMax ? 'お金が足りません。「お金」から借りることもできるよ' : 'お金が足りません');
+    if (!P.ok) return this.no(P.reason);
+    if (P.cost > C.money) return this.no(C.loan < C.loanMax ? 'お金が足りません。「お金」から借りることもできるよ' : 'お金が足りません');
+    W.mark(); this.beep('build');
     C.money -= P.cost; W.roads.commit(P);
     const lost = W.roadsChanged();
     if (lost) this.toast(`道を通すために、建物が${lost}けんなくなりました`);
@@ -288,6 +323,9 @@ export class UI {
       return;
     }
     if (this.tool === 'break') return this.breakAt(g);
+    if (this.tool === 'fac') return this.placeFac(g);
+    if (this.tool === 'land') return this.buyLand(W.roads.land.index(g.x, g.z), g);
+    if (this.tool === 'name') return this.nameArea(g);
     if (this.tool !== 'look') return;
     // 車が近くにあれば車を選ぶ
     let best = null, bd = 30;
@@ -298,22 +336,72 @@ export class UI {
     if (e && e.d < ROAD[e.e.type].hw) return this.showRoad(e.e);
     this.closeCard();
   }
+  placeFac(g) {
+    const W = this.W, C = W.city, F = FAC[this.fac], l = W.lots.at(g.x, g.z);
+    if (!l) return this.no('道ぞいの、四角い土地をタップしてね');
+    if (l.b) return this.no('もう建物があるよ。先にこわしてね');
+    if (F.need > C.pop) return this.no(`人口が${F.need.toLocaleString()}人になると建てられるよ`);
+    if (F.wet) { let ok = false; for (let r = 20; r <= 120 && !ok; r += 20) for (let i = 0; i < 16; i++) if (isWater(l.x + Math.cos(i * Math.PI / 8) * r, l.z + Math.sin(i * Math.PI / 8) * r)) { ok = true; break; } if (!ok) return this.no('浄水場は、川か海の近くに建ててね'); }
+    if (F.cost > C.money) return this.no('お金が足りません');
+    W.mark(); C.money -= F.cost; W.lots.place(l, this.fac); C.scan(); this.beep('build');
+    this.toast(`${F.name}ができました`); if (!C.connected(l)) this.toast('となり町への道とつなぐと、動きはじめるよ'); this.refresh();
+  }
+  buyLand(k, g) {
+    const W = this.W, C = W.city, L = W.roads.land;
+    if (g && (Math.abs(g.x) > 1000 || Math.abs(g.z) > 1000)) return this.no('ここは街の外だよ');
+    if (L.own[k]) return this.toast('もう持っている土地だよ');
+    if (!L.canBuy(k)) return this.no('持っている土地の、となりから買えるよ');
+    const p = L.price(k), f = L.flat(k);
+    this.confirm('この土地を買いますか？', `ねだん：${yen(p)}（今のお金：${yen(C.money)}）。広さは400m×400m。${f > 0.8 ? '平らで使いやすい土地です。' : f > 0.35 ? '山や水の場所もある土地です。' : 'ほとんどが山か水です。建てられる場所は少しだけです。'}`, '買う', () => {
+      if (C.money < p) return this.no('お金が足りません');
+      W.mark(); C.money -= p; L.buy(k); for (const e of W.roads.liveEdges()) e.fresh = true; W.roadsChanged(); this.labKey = ''; this.beep('buy'); this.toast('土地が広がりました！'); this.refresh();
+    });
+  }
+  nameArea(g, old) {
+    const C = this.W.city;
+    if (!old && C.areas.length >= 30) return this.no('地区は30こまでだよ');
+    this.panel(`<h2>${old ? '地区の名前をかえる' : '地区の名前を決めよう'}</h2><input type="text" id="nm" maxlength="10" placeholder="例：さくら町" autocomplete="off" value="${esc(old ? old.name : '')}"><p>この場所から260mまでが、この地区になるよ。</p><div class="row foot">${old ? '<button class="btn red" id="del">名札を消す</button>' : ''}<button class="btn" data-x>やめる</button><button class="btn main" id="ok">決める</button></div>`);
+    const go = () => { const v = $('nm').value.trim(); if (!v) return this.no('名前を入れてね'); if (old) old.name = v; else C.areas.push({ name: v, x: g.x, z: g.z }); this.labKey = ''; this.beep('tap'); this.close(); };
+    $('ok').onclick = go; $('nm').onkeydown = e => { if (e.key === 'Enter' && !e.isComposing) go(); };
+    if (old) $('del').onclick = () => { C.areas = C.areas.filter(a => a !== old); this.labKey = ''; this.closeCard(); this.close(); };
+    $('nm').focus();
+  }
+  showArea(a) {
+    this.card = { area: a }; const i = this.W.city.areaInfo(a);
+    this.showCard(`<h3>${esc(a.name)}</h3><dl><dt>人口</dt><dd>${i.pop.toLocaleString()}人</dd><dt>満足度</dt><dd>${i.sat ?? '-'}</dd><dt>住宅・お店・工場</dt><dd>${i.home}・${i.shop}・${i.factory}けん</dd></dl><div class="row"><button class="btn" id="aN">名前をかえる</button></div>`);
+    $('aN').onclick = () => this.nameArea(a, a);
+  }
+  /** 地図の上の名札（地区の名前・土地のねだん） */
+  labels() {
+    const W = this.W, V = W.view, C = W.city, L = W.roads.land, buy = this.tool === 'land';
+    const key = buy ? 'b' + L.version : 'a' + C.areas.map(a => a.name).join('|');
+    if (key !== this.labKey || this.labCity !== C.areas) {
+      this.labKey = key; this.labCity = C.areas; const box = $('labels'); box.innerHTML = ''; this.labs = [];
+      const add = (x, z, html, cls, fn) => { const b = document.createElement('button'); b.className = 'lab ' + cls; b.innerHTML = html; b.onclick = fn; box.append(b); this.labs.push({ b, x, z }); };
+      if (buy) for (let k = 0; k < 25; k++) { if (L.canBuy(k)) { const c = L.center(k); add(c.x, c.z, `${yen(L.price(k))}<small>${L.flat(k) > 0.8 ? '平らな土地' : L.flat(k) > 0.35 ? '山や水もある' : 'ほとんど山か水'}</small>`, 'buy', () => this.buyLand(k)); } }
+      else for (const a of C.areas) add(a.x, a.z, esc(a.name), '', () => (this.tool === 'name' ? this.nameArea(a, a) : this.showArea(a)));
+    }
+    for (const l of this.labs) {
+      const s = V.screen(l.x, buy ? 2 : 22, l.z), on = s.ok && s.x > -80 && s.y > -30 && s.x < innerWidth + 80 && s.y < innerHeight + 30;
+      l.b.style.display = on ? '' : 'none'; if (on) l.b.style.transform = `translate(${s.x.toFixed(1)}px, ${s.y.toFixed(1)}px) translate(-50%, -50%)`;
+    }
+  }
   /** 高い建物のかべをタップしても選べるように、視線にそって調べる */
   pickBuilding(x, y) {
     const V = this.W.view, g = V.ground(x, y), o = V.camera.position; if (!g) return null;
     for (let h = 90; h >= 0; h -= 3) { const t = h / o.y, l = this.W.lots.at(g.x + (o.x - g.x) * t, g.z + (o.z - g.z) * t); if (l && l.b && this.height(l) >= h) return l; }
     return null;
   }
-  height(l) { return [[7, 9, 28, 68], [5, 15, 27, 80], [7, 11, 15]][l.zone - 1][l.b.lv]; }
+  height(l) { return l.zone === 4 ? 12 : [[7, 9, 28, 68], [5, 15, 27, 80], [7, 11, 15]][l.zone - 1][l.b.lv]; }
   breakAt(g) {
     const W = this.W, l = W.lots.at(g.x, g.z), r = W.roads.nearestEdge(g.x, g.z, 10);
     if (r && r.d < ROAD[r.e.type].hw) {
       if (r.e.fixed) return this.toast('となり町への道は、こわせないよ');
       const n = W.lots.list.filter(k => k.e === r.e.id && k.b).length;
-      const go = () => { if (!W.roads.edges[r.e.id]) return; W.roads.removeEdge(r.e.id); W.roads.refresh(); W.roadsChanged(); this.refresh(); };
+      const go = () => { if (!W.roads.edges[r.e.id]) return; W.mark(); this.beep('tap'); W.roads.removeEdge(r.e.id); W.roads.refresh(); W.roadsChanged(); this.refresh(); };
       return n ? this.confirm('この道をこわしますか？', `道ぞいの建物${n}けんも、いっしょになくなります。`, 'こわす', go, true) : go();
     }
-    if (l && (l.b || l.zone)) W.lots.clear(l);
+    if (l && (l.b || l.zone)) { if (l.b) W.mark(); this.beep('tap'); W.lots.clear(l); C0(W); }
   }
 
   // ---------- 説明カード ----------
@@ -323,14 +411,19 @@ export class UI {
     this.card = { lot: l };
     const C = this.W.city, b = l.b;
     if (!b) return this.showCard(`<h3>${l.zone ? ZONE_NAME[l.zone] + 'の予定地' : '空き地'}</h3><p>${C.explain(l)}</p>`);
+    if (l.zone === 4) {
+      const F = FAC[l.f];
+      return this.showCard(`<h3>${F.name}</h3><dl>${F.power ? `<dt>作る電気</dt><dd>${b.broken ? 0 : F.power.toLocaleString()}人ぶん</dd>` : ''}${F.water ? `<dt>作る水</dt><dd>${b.broken ? 0 : F.water.toLocaleString()}人ぶん</dd>` : ''}<dt>毎月のお金</dt><dd>${yen(F.keep)}</dd></dl><p>${b.broken ? `こわれています。あと${b.broken}時間で直ります` : !C.connected(l) ? C.explain(l) : F.happy ? `まわり${F.r}mの家がうれしくなります` : F.dirty ? 'けむりが出ます。家から遠いほうがいいよ' : '元気に動いています'}</p>`);
+    }
     const K = KIND[l.zone][b.lv], home = l.zone === 1;
     let h = `<h3>${K.name}</h3>`;
+    if (b.dark || b.dry) h += `<p class="bad">${b.dark && b.dry ? '停電と断水' : b.dark ? '停電' : '断水'}しています</p>`;
     if (b.build < 1) h += `<p>工事中…… ${Math.round(b.build * 100)}%</p>`;
     else {
       h += `<dl><dt>${home ? '住んでいる人' : '働いている人'}</dt><dd>${Math.round(b.occ)} / ${K.cap}人</dd><dt>満足度</dt><dd class="${b.sat < 45 ? 'bad' : 'good'}">${Math.round(b.sat)}</dd>`;
       if (home) {
         if (b.min) h += `<dt>会社までの時間</dt><dd>約${Math.max(1, Math.round(b.min))}分</dd>`;
-        const N = { tax: '住民税', jam: '道のこみぐあい', job: '仕事の少なさ', shop: 'お店の少なさ', noise: '大通りの音' };
+        const N = { tax: '住民税', jam: '道のこみぐあい', job: '仕事の少なさ', shop: 'お店の少なさ', noise: '大通りの音', power: '停電', water: '断水', air: '空気のよごれ', joy: '公園や神社' };
         for (const k in b.why || {}) { const v = Math.round(b.why[k]); if (v) h += `<dt>・${N[k]}</dt><dd class="${v < 0 ? 'bad' : 'good'}">${v > 0 ? '+' : ''}${v}</dd>`; }
       }
       h += '</dl>';
@@ -349,7 +442,7 @@ export class UI {
     if (b) b.onclick = () => {
       if (W.roads.edges[e.id] !== e) return this.closeCard();
       if (W.city.money < up) return this.toast('お金が足りません');
-      W.city.money -= up; W.roads.setType(e, 1); W.roads.refresh(); W.traffic.roadsChanged(); this.showRoad(e); this.refresh();
+      W.mark(); this.beep('build'); W.city.money -= up; W.roads.setType(e, 1); W.roads.refresh(); W.traffic.roadsChanged(); this.showRoad(e); this.refresh();
     };
   }
   carText(c) {
@@ -383,6 +476,7 @@ export class UI {
   }
   frame() {
     const V = this.W.view, r = V.ride;
+    if (this.W.playing && !r) this.labels();
     if (r) {
       if (r.car.gone) { this.toast(r.car.wait > 150 ? '渋滞で動けなくて、あきらめて帰りました…' : r.car.kind === 'truck' ? '荷物がとどきました！' : `${r.car.name}さん、とうちゃく！`); this.leaveRide(); return; }
       $('rideName').textContent = r.car.kind === 'truck' ? 'トラック' : r.car.name + 'さんの車';
@@ -399,23 +493,27 @@ export class UI {
     const b = C.budget().total; $('flow').textContent = `月 ${signed(b)}`; $('flow').className = b < 0 ? 'bad' : 'good';
     $('sat').textContent = C.pop ? Math.round(C.sat) : '-'; $('sat').className = C.pop && C.sat < 45 ? 'bad' : '';
     [C.want.home, C.want.shop, C.want.factory].forEach((v, i) => { $('w' + (i + 1)).style.height = Math.max(0, v) * 100 + '%'; });
+    for (const [id, u] of [['uP', C.power], ['uW', C.water]]) { const v = Math.round(u.need / u.have * 100), e = $(id); e.textContent = v > 100 ? '足りない！' : v + '%'; e.className = v > 100 ? 'bad' : v > 88 ? 'warn' : 'good'; }
     this.goal();
     const k = this.card;
-    if (k && !$('card').matches(':active')) { if (k.car) { if (k.car.gone) this.closeCard(); else this.showCar(k.car); } else if (k.lot) { if (k.lot.alive) this.showLot(k.lot); else this.closeCard(); } else if (k.road) { if (this.W.roads.edges[k.road.id] === k.road) this.showRoad(k.road); else this.closeCard(); } }
+    if (k && !$('card').matches(':active')) { if (k.area) this.showArea(k.area); else if (k.car) { if (k.car.gone) this.closeCard(); else this.showCar(k.car); } else if (k.lot) { if (k.lot.alive) this.showLot(k.lot); else this.closeCard(); } else if (k.road) { if (this.W.roads.edges[k.road.id] === k.road) this.showRoad(k.road); else this.closeCard(); } }
   }
   goal() {
     const { city: C, roads: R, lots: L } = this.W;
     let t, p;
     let len = 0; for (const e of R.liveEdges()) if (!e.fixed && R.nodes[e.a].ok) len += e.len;
-    const n = [0, 0, 0, 0]; for (const l of L.list) n[l.zone]++;
+    const n = [0, 0, 0, 0, 0]; for (const l of L.list) n[l.zone]++;
     if (C.best < 100 && len < 760) { t = '①「道」をえらんで、今ある道の先からのばそう'; p = (len - 560) / 200; }
     else if (C.best < 100 && n[1] < 10) { t = '②「住宅」をえらんで、道ぞいの土地をなぞろう'; p = n[1] / 10; }
     else if (C.best < 100 && (n[2] < 3 || n[3] < 4)) { t = '③「お店」と「工場」の場所も決めよう'; p = (Math.min(3, n[2]) + Math.min(4, n[3])) / 7; }
+    else if (C.power.need > C.power.have * 0.88) { t = '電気が足りない！「施設」で発電所を建てよう'; p = C.power.have / C.power.need; }
+    else if (C.water.need > C.water.have * 0.88) { t = '水が足りない！「施設」で給水塔を建てよう'; p = C.water.have / C.water.need; }
     else { const g = GOALS[C.goal]; if (!g) { t = '大都市になりました！どこまで育つかな？'; p = 1; } else { t = `つぎの目標：人口${g.pop.toLocaleString()}人で「${g.rank}」`; p = C.pop / g.pop; } }
     if ($('goalText').textContent !== t) $('goalText').textContent = t;
     $('goalBar').style.width = Math.max(0, Math.min(1, p)) * 100 + '%';
   }
   voice(text, at, tone) {
+    if (/停電|こわれた|水が出ない/.test(text)) this.beep('bad');
     const b = document.createElement('button'); b.className = `voice ${tone}`; b.textContent = text;
     if (at) { const s = document.createElement('small'); s.textContent = 'タップして見に行く'; b.append(s); }
     b.onclick = () => { if (at && !this.W.view.ride) Object.assign(this.W.view.want, { x: at.x, z: at.z, dist: 260 }); b.remove(); };
@@ -423,7 +521,14 @@ export class UI {
     setTimeout(() => b.remove(), 11000);
   }
   toast(t, ms = 2600) { const e = $('toast'); e.textContent = t; e.classList.add('on'); clearTimeout(this._t); this._t = setTimeout(() => e.classList.remove('on'), ms); }
-  setHeat(on) { this.W.view.setHeat(on); $('heatkey').hidden = !on; $('tools').querySelector('[data-a=heat]').classList.toggle('on', on); }
+  /** 調べる地図：heat=渋滞、air=空気、util=電気と水 */
+  setLayer(k) {
+    const V = this.W.view; V.layer = k; V.setHeat(k === 'heat'); V.setAir(k === 'air' ? this.W.city.air : null); this.W.lots.version++;
+    $('layers').hidden = !k; $('tools').querySelector('[data-a=layer]').classList.toggle('on', !!k);
+    for (const b of $('layers').querySelectorAll('[data-l]')) b.classList.toggle('on', b.dataset.l === k);
+    const sq = (c, t) => `<em style="background:${c}"></em>${t}`;
+    $('heatkey').innerHTML = k === 'heat' ? 'すいている<i style="background:linear-gradient(90deg,#3fa66b,#9cc04a,#f0b429,#e4572e,#9b1c31)"></i>こんでいる' : k === 'air' ? 'きれい<i style="background:linear-gradient(90deg,#fff0,#a08a50,#c83c78)"></i>よごれている' : sq('#2fae62', '足りている') + sq('#f5a11c', '停電') + sq('#3b78f0', '断水') + sq('#a01838', '両方') + sq('#8a55c0', '施設');
+  }
 
   // ---------- 画面いっぱいのパネル ----------
   panel(html) { $('panelBody').innerHTML = html; $('panel').hidden = false; }
@@ -437,19 +542,21 @@ export class UI {
     const tax = [['home', '住民税'], ['shop', 'お店の税'], ['factory', '工場の税']];
     this.panel(`<h2>街のお金</h2><div class="taxes">${tax.map(([k, n]) => `<label>${n}<input type="range" min="0" max="30" step="1" value="${C.tax[k]}" data-k="${k}"><output>${C.tax[k]}%</output></label>`).join('')}</div>
       <p>9%くらいがふつう。高くすると収入はふえるけれど、人やお店がへりやすくなるよ。</p>
+      <h3>街の決まり</h3><label class="check"><input type="checkbox" id="cl" ${C.clean ? 'checked' : ''}>工場や発電所に、けむりをへらす機械を付ける（よごれが6割へるけれど、毎月お金がかかる）</label>
       <h3>1か月の見こみ</h3><table id="bt"></table>
       <h3>借りているお金：<span id="ln"></span></h3><p>利子はなし。返すまで金額は変わらないので、好きな時に返そう。</p>
       <div class="row"><button class="btn" data-b="1">1億円借りる</button><button class="btn" data-b="5">5億円借りる</button><button class="btn" data-r="1">1億円返す</button><button class="btn" data-r="all">返せるだけ返す</button></div><p id="lm"></p>
       <div class="row foot"><button class="btn main" data-x>閉じる</button></div>`);
     const draw = () => {
       const b = C.budget(), row = (n, v, c = '') => `<tr class="${c}"><td>${n}</td><td class="${v < 0 ? 'bad' : ''}">${signed(v)}</td></tr>`;
-      $('bt').innerHTML = row('住民税', b.home) + row('お店の税', b.shop) + row('工場の税', b.factory) + row('道の修理', b.road) + row('学校・ごみ集めなどの費用', b.service) + row('合計', b.total, 'sum');
+      $('bt').innerHTML = row('住民税', b.home) + row('お店の税', b.shop) + row('工場の税', b.factory) + row('道の修理', b.road) + row('学校・ごみ集めなどの費用', b.service) + row('電気・水・公園などの施設', b.fac) + (C.clean ? row('けむりをへらす機械', b.clean) : '') + row('合計', b.total, 'sum');
       $('ln').textContent = yen(C.loan); $('lm').textContent = `あと${yen(C.loanMax - C.loan)}まで借りられます（人口がふえると、もっと借りられる）`;
       for (const q of $('panelBody').querySelectorAll('[data-b]')) q.disabled = C.loan >= C.loanMax;
       for (const q of $('panelBody').querySelectorAll('[data-r]')) q.disabled = !C.loan || C.money <= 0;
       this.refresh();
     };
-    for (const i of $('panelBody').querySelectorAll('input')) i.oninput = () => { C.tax[i.dataset.k] = +i.value; i.nextElementSibling.textContent = i.value + '%'; C.demand(); draw(); };
+    $('cl').onchange = e => { C.clean = e.target.checked; draw(); };
+    for (const i of $('panelBody').querySelectorAll('input[type=range]')) i.oninput = () => { C.tax[i.dataset.k] = +i.value; i.nextElementSibling.textContent = i.value + '%'; C.demand(); draw(); };
     for (const q of $('panelBody').querySelectorAll('[data-b]')) q.onclick = () => { C.borrow(+q.dataset.b * OKU); draw(); };
     for (const q of $('panelBody').querySelectorAll('[data-r]')) q.onclick = () => { C.repay(q.dataset.r === 'all' ? Infinity : +q.dataset.r * OKU); draw(); };
     draw();
@@ -459,13 +566,15 @@ export class UI {
     this.panel(`<h2>メニュー</h2>
       <h3>画面の重さ</h3><div class="seg" id="qs"><button data-q="auto">おまかせ</button><button data-q="light">軽い</button><button data-q="pretty">きれい</button></div><p>今は1秒に約${Math.round(W.fps)}コマ・車${W.traffic.cars.length}台・歩く人${W.traffic.walkers.length}人</p>
       <h3>空の明るさ</h3><div class="seg" id="ds"><button data-d="0">昼と夜がある</button><button data-d="1">ずっと昼</button></div>
+      <h3>音</h3><div class="seg" id="ss"><button data-n="1">鳴らす</button><button data-n="0">鳴らさない</button></div>
       <h3>街のデータ</h3><p>自動で、この端末の中に保存しています。ブラウザのデータを消すと街も消えるので、大事な街はファイルに書き出しておこう。</p>
       <div class="row"><button class="btn" id="mS">今すぐ保存</button><button class="btn" id="mE">ファイルに書き出す</button><button class="btn" id="mT">はじめの画面へ</button></div>
       <h3>動かし方</h3><p>1本指でなぞる：動かす ／ 2本指：広げる・せばめる・回す<br>マウス：左ボタンで動かす、右ボタンで回す、ホイールで近づく</p>
       <div class="row foot"><button class="btn main" data-x>閉じる</button></div>`);
-    const mark = () => { for (const b of $('qs').children) b.classList.toggle('on', b.dataset.q === W.quality); for (const b of $('ds').children) b.classList.toggle('on', !!+b.dataset.d === W.always); };
+    const mark = () => { for (const b of $('qs').children) b.classList.toggle('on', b.dataset.q === W.quality); for (const b of $('ds').children) b.classList.toggle('on', !!+b.dataset.d === W.always); for (const b of $('ss').children) b.classList.toggle('on', !!+b.dataset.n === W.sound); };
+    for (const b of $('ss').children) b.onclick = () => { W.sound = !!+b.dataset.n; this.keep(); this.beep('tap'); mark(); };
     for (const b of $('qs').children) b.onclick = () => { W.setQuality(b.dataset.q); mark(); };
-    for (const b of $('ds').children) b.onclick = () => { W.always = !!+b.dataset.d; mark(); };
+    for (const b of $('ds').children) b.onclick = () => { W.always = !!+b.dataset.d; this.keep(); mark(); };
     $('mS').onclick = () => this.toast(W.saveNow() ? '保存しました' : '保存できませんでした'); $('mE').onclick = () => store.exportFile(W); $('mT').onclick = () => { this.close(); W.stop(); };
     mark(); void q;
   }
@@ -477,4 +586,3 @@ export class UI {
     try { this.W.start(n, d); this.toast('読みこみました'); } catch (e) { console.error(e); this.W.playing = false; this.title(); this.toast('このゲームの保存データではないみたい'); }
   }
 }
-void LOT_W;

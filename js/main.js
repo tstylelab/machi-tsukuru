@@ -4,15 +4,16 @@ import { Lots } from './buildings.js';
 import { City } from './sim.js';
 import { Traffic } from './traffic.js';
 import { View } from './render.js';
+import { Land } from './land.js';
 import { UI } from './ui.js';
 import * as store from './save.js';
 
-const W = { slot: 0, playing: false, speed: 1, always: false, quality: 'auto', fps: 60 };
+const W = { slot: 0, playing: false, speed: 1, always: false, quality: 'auto', fps: 60, past: [] };
 W.view = new View(document.getElementById('view'));
 
 function fresh() {
   W.roads = new Roads();
-  const R = W.roads;
+  const R = W.roads; R.land = new Land();
   // となり町からの道。東西に1本ずつある
   const a = R.addNode(-1500, 0, true), b = R.addNode(-1000, 0), c = R.addNode(-620, 0);
   R.addEdge(a, b, 0, 0, 0, { straight: true, fixed: true }); R.addEdge(b, c, 0, 0, 0, { straight: true });
@@ -21,7 +22,8 @@ function fresh() {
   R.refresh();
   W.lots = new Lots(R); W.lots.sync();
   W.city = new City(R, W.lots);
-  W.traffic = new Traffic(R, W.lots);
+  const o = W.traffic; W.traffic = new Traffic(R, W.lots);
+  if (o) { W.traffic.max = o.max; W.traffic.maxWalk = o.maxWalk; }
   W.city.onTrip = (k, p, q, r) => W.traffic.spawn(k, p, q, r);
 }
 fresh();
@@ -29,21 +31,29 @@ const ui = W.ui = new UI(W);
 
 W.start = (slot, data, name) => {
   fresh();
-  W.slot = slot;
+  W.slot = slot; W.past = [];
   if (data) store.unpack(W, data); else { W.city.name = name; Object.assign(W.view.want, { x: -640, z: 10, dist: 480, yaw: 0, tilt: 0 }); }
   W.traffic.reset();
   W.speed = 1; W.playing = true;
-  seen.road = seen.lot = seen.nature = -1; month = -1;
+  seen.road = seen.lot = seen.nature = seen.land = -1; month = -1;
   ui.begin();
   store.save(W, slot);
 };
 W.stop = () => { if (W.playing) store.save(W, W.slot); W.playing = false; W.view.ride = null; ui.title(); };
+/** 建てる前の街をおぼえておく（5回ぶん） */
+W.mark = () => { W.past.push(JSON.stringify(store.pack(W))); if (W.past.length > 5) W.past.shift(); };
+W.undo = () => {
+  const d = W.past.pop(); if (!d) return false;
+  const cam = { ...W.view.want }, air = W.city.air.slice(); store.unpack(W, JSON.parse(d)); W.city.air = air; Object.assign(W.view.want, cam); Object.assign(W.view.cam, cam);
+  W.traffic.reset(); seen.road = seen.lot = seen.nature = seen.land = -1;
+  return true;
+};
 W.saveNow = () => (W.playing ? store.save(W, W.slot) : false);
 /** 道や土地を変えたあとに必ず呼ぶ */
 W.roadsChanged = () => { const lost = W.lots.sync(); W.traffic.roadsChanged(); W.city.scan(); return lost; };
 
-const seen = { road: -1, lot: -1, nature: -1, built: 0 };
-let month = -1, last = performance.now(), slowT = 0, lotT = 0, natureT = 0, heatT = 0, saveT = 0;
+const seen = { road: -1, lot: -1, nature: -1, land: -1, built: 0 };
+let month = -1, last = performance.now(), slowT = 0, alive = 0, lotT = 0, natureT = 0, heatT = 0, saveT = 0;
 const perf = { n: 0, t: 0, bad: 0, good: 0 };
 
 /** 重い時は自動で画面のこまかさ → 車の数 → 影 の順にへらす */
@@ -92,11 +102,13 @@ W.step = (dt, now = performance.now()) => {
   if (seen.road !== roads.version) { seen.road = roads.version; view.setRoads(roads); seen.nature = -1; }
   if (seen.lot !== lots.version && now - lotT > 90) {
     seen.lot = lots.version; lotT = now; view.setLots(lots);
-    const built = city.count[1] + city.count[2] + city.count[3];
+    const built = city.count[1] + city.count[2] + city.count[3] + city.count[4];
     if (built !== seen.built || seen.nature < 0) { seen.built = built; seen.nature = 0; }
   }
   if (seen.nature <= 0 && now - natureT > 600) { seen.nature = 1; natureT = now; view.placeNature(roads, lots); }
-  if (view.heat && now - heatT > 1200) { heatT = now; view.setHeat(true); }
+  if (seen.land !== roads.land.version || seen.landMode !== view.landMode) { seen.land = roads.land.version; seen.landMode = view.landMode; view.setLand(roads.land, view.landMode); }
+  if (now - heatT > 1200) { heatT = now; if (view.heat) view.setHeat(true); if (view.layer === 'air') view.setAir(city.air); }
+  if (go) alive += go;
   if (month !== city.month) { month = city.month; view.season(month); }
   saveT += dt;
   if (W.playing && saveT > 25) { saveT = 0; W.saveNow(); }
@@ -106,6 +118,7 @@ W.step = (dt, now = performance.now()) => {
   view.move(dt);
   view.setMovers(tr, view.ride && view.ride.inside ? view.ride.car.id : 0);
   view.setLights(tr);
+  view.setAlive(alive);
 };
 addEventListener('resize', () => W.view.resize());
 document.addEventListener('visibilitychange', () => { if (document.hidden) W.saveNow(); last = performance.now(); });
