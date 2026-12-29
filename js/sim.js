@@ -2,21 +2,22 @@
 import { ROAD, BRIDGE, HIGH } from './roads.js';
 import { KIND, FAC, ZONE_NAME, newBuilding, running } from './buildings.js';
 import { HALF } from './terrain.js';
+import { Wishes } from './wish.js';
 
 export const HOUR_SEC = 2.5;           // ゲームの1時間 = 2.5秒（ふつうの速さ）
 const OKU = 1e8, MAN = 1e4;
 export const START_MONEY = 20 * OKU;
 
-export const GOALS = [
-  { pop: 0, rank: '開拓地' },
-  { pop: 100, rank: '集落' },
-  { pop: 500, rank: '小さな村' },
-  { pop: 1500, rank: '村' },
-  { pop: 5000, rank: '町' },
-  { pop: 15000, rank: '大きな町' },
-  { pop: 30000, rank: '市' },
-  { pop: 60000, rank: '大きな市' },
-  { pop: 100000, rank: '大都市' },
+export const GOALS = [ // gift=お祝い金
+  { pop: 0, rank: '開拓地', gift: 0 },
+  { pop: 100, rank: '集落', gift: 0.2 * OKU },
+  { pop: 500, rank: '小さな村', gift: 0.3 * OKU },
+  { pop: 1500, rank: '村', gift: 0.5 * OKU },
+  { pop: 5000, rank: '町', gift: 1 * OKU },
+  { pop: 15000, rank: '大きな町', gift: 3 * OKU },
+  { pop: 30000, rank: '市', gift: 5 * OKU },
+  { pop: 60000, rank: '大きな市', gift: 10 * OKU },
+  { pop: 100000, rank: '大都市', gift: 20 * OKU },
 ];
 
 // 1日の中で、いつ人が動くか（0時〜23時）
@@ -72,7 +73,7 @@ export class City {
     this.trash = { need: 0, have: NEIGHBOR, ok: 1 }; this.grace2 = 0; // grace2=この月までは、ゴミ・火事・どろぼうの心配がない（前の版の街のため）
     this.vacs = 0; this.vacMap = new Uint8Array(PC * PC); this.transit = null; this.onSend = () => {};
     this.grace3 = 0; this.ill = []; this.hist = []; this.town = 0; this.uni = 0; this.toll = 0; this.tollLast = null; // grace3=この月までは、学校と病院がなくてもこまらない
-    this.darkShare = 0;
+    this.darkShare = 0; this.wishes = new Wishes(this); this.was = {}; // was=今つづいている困りごと（直った時に、お礼を言うため）
     this.onSay = () => {}; this.onTrip = () => {}; this.onGoal = () => {}; this.onBuild = () => {};
     this.scan();
   }
@@ -437,7 +438,9 @@ export class City {
     this.scan();
     if (monthEnd) { this.month++; this.settle(); }
     this.voices();
-    while (this.goal < GOALS.length && this.pop >= GOALS[this.goal].pop) { this.onGoal(GOALS[this.goal]); this.goal++; }
+    this.relief();
+    this.wishes.hour();
+    while (this.goal < GOALS.length && this.pop >= GOALS[this.goal].pop) { const g = GOALS[this.goal++]; this.money += g.gift; this.onGoal(g); }
   }
 
   /** 「住みたい・お店を出したい・工場を建てたい」の強さ（-1〜1） */
@@ -616,6 +619,24 @@ export class City {
     if (cool && this.cool[k] > now) return;
     this.cool[k] = now + cool;
     this.onSay(text, at, tone);
+  }
+
+  /** 困りごとが直った時の、うれしい声。bad は true=困っている／false=直った／null=どちらでもない */
+  relief() {
+    const fix = (k, bad, text, at) => {
+      const w = this.was[k] || (this.was[k] = { n: 0, at: null });
+      if (bad) { w.n++; if (at) w.at = at; } else if (bad === false) { if (w.n >= (k === 'jam' || k === 'crowd' ? 2 : 4)) this.say(text, w.at, 'good', 24, 're' + k); w.n = 0; w.at = null; }
+    };
+    const two = (v, hi, lo) => (v > hi ? true : v <= lo ? false : null), P = this.power, Q = this.water, G = this.trash;
+    if (this.month >= this.grace) { fix('power', two(P.need / P.have, 1, 1), '電気がもどった！明るくなって、ひと安心。ありがとう！'); fix('water', two(Q.need / Q.have, 1, 1), '水が出た！おふろに入れるよ。ありがとう！'); }
+    if (!this.calm) fix('trash', two(G.need / G.have, 1, 1), 'ゴミを集めに来てくれるようになった！街がきれいだね');
+    if (this.pop > 200) fix('job', two(this.jobless, 0.08, 0.04), '仕事が見つかった！ありがとう！');
+    if (!this.calm3 && this.pop > 1500) { fix('edu', two(this.lackEdu, 0.2, 0.08), 'みんなが学校に通えるようになったよ！', this.noEdu); fix('med', two(this.lackMed, 0.2, 0.08), '病院が近くなって、安心してくらせるよ！', this.noMed); }
+    if (this.hour === 9 || this.hour === 19) {
+      let w = null, v = 0; for (const e of this.roads.liveEdges()) if (e.len > 30) for (const d of [0, 1]) if (this.roads.load(e, d) > v) { v = this.roads.load(e, d); w = e; }
+      const p = w && w.pts[w.pts.length >> 1]; fix('jam', two(v, 1, 0.8), '渋滞がなくなった！早く帰れるって、うれしいね！', p && Math.abs(p.x) < HALF ? { x: p.x, z: p.z } : null);
+    }
+    if (this.hour === 8 && this.transit && this.transit.lines.length) fix('crowd', two(Math.max(...this.transit.lines.map(l => l.load)), 1.35, 1), '満員だった電車やバスが、ゆったりになった！ありがとう！');
   }
 
   /** 住民の声 */

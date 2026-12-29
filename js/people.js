@@ -92,8 +92,8 @@ export function peopleParts(view, Batch, Geo, mat) {
 }
 
 /** その人の見た目を決める */
-export function newLook(kid) {
-  const r = n => Math.floor(Math.random() * n), face = r(FACES);
+export function newLook(kid, dice = Math.random) {
+  const r = n => Math.floor(dice() * n), face = r(FACES);
   let style = r(STYLES); if (face === 6 && (style === 2 || style === 4)) style = 0; // ひげの人は短い髪
   if (kid) return { face: [0, 1, 2, 3, 5, 7][r(6)], style: r(3) ? 3 : r(3), skin: SKIN[r(SKIN.length)], hair: HAIR[r(3)], hat: 0xf2c21a, bag: [0xb3262b, 0x25282e, 0x2f5fa8, 0x8a5a34][r(4)] }; // 黄色いぼうしとランドセル
   return { face, style, skin: SKIN[r(SKIN.length)], hair: face === 4 ? HAIR[4 + r(2)] : HAIR[r(4)], hat: [0xc94f4f, 0x2f6fb5, 0xe0a63c, 0x3f8f5f][r(4)] };

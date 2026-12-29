@@ -48,6 +48,10 @@ class Geo {
   }
 }
 
+/** 花火と紙ふぶきの色。SHOT=花火を上げる間（秒） */
+const PARTY = [0xff5a4d, 0xffd23f, 0x5ad1ff, 0x7dff8a, 0xff8ad8, 0xb18cff, 0xffffff].map(h => new THREE.Color(h)), GOLD = new THREE.Color(0xffc45c);
+export const SHOT = 0.7;
+
 /** 同じ形をたくさん並べる入れ物。足りなくなったら自動で大きくなる */
 class Batch {
   constructor(view, geo, mat, { shade = false, style = false, cap = 256 } = {}) {
@@ -169,7 +173,7 @@ export class View {
     this.camera = new THREE.PerspectiveCamera(42, 1, 1, 7000);
     this.cam = { x: 120, z: -60, dist: 420, yaw: 0.4, tilt: -0.42 };
     this.want = { ...this.cam };
-    this.ride = null; this.shadows = true; this.night = { value: 0 }; this.zoneMode = false; this.heat = false;
+    this.ride = null; this.shadows = true; this.night = { value: 0 }; this.zoneMode = false; this.heat = false; this.fest = null; this.pops = [];
     this.sun = new THREE.DirectionalLight(0xfff3dd, 2.4); this.sun.position.set(-0.55, 1, 0.5);
     this.sky = new THREE.HemisphereLight(0xdcecf7, 0x8d8f78, 1.5);
     this.scene.add(this.sun, this.sky);
@@ -341,6 +345,7 @@ export class View {
       pole: new Batch(this, pole.build(), V, { shade: true, cap: 256 }),
       lampPost: new Batch(this, box, P, { cap: 256 }),
       lamp: new Batch(this, box, new THREE.MeshBasicMaterial(), { cap: 256 }),
+      spark: new Batch(this, new THREE.OctahedronGeometry(0.5, 0), new THREE.MeshBasicMaterial({ fog: false }), { cap: 512 }),
       car: new Batch(this, car.build(), V, { shade: true, cap: 512 }),
       truck: new Batch(this, truck.build(), V, { shade: true, cap: 128 }),
       man: new Batch(this, man.build(), V, { shade: true, cap: 128 }),
@@ -916,6 +921,52 @@ export class View {
     puff.end(); rotor.end(); puff.mesh.renderOrder = 7;
   }
 
+  // ---------- お祝い：花火と紙ふぶき ----------
+  /** 花火を始める。x,z=みんなが見ている場所、(dx,dz)=花火の上がる向き */
+  startFest(x, z, dx, dz, size, people) {
+    this.fest = { x, z, dx, dz, t: 0, len: 16 + size * 1.6, dark: 0, watch: false, people };
+    people.forEach((p, i) => { const s = i % 5 < 2 ? -1 : 1; p.dx = dx * s; p.dz = dz * s; }); // 何人かは、こちらを向いてよろこぶ
+  }
+  /** 紙ふぶき（お願いがかなった場所） */
+  pop(x, z) { this.pops.push({ x, z, t: 0 }); if (this.pops.length > 4) this.pops.shift(); }
+  setFest(dt) {
+    const S = this.b.spark, f = this.fest, big = Math.max(1, this.cam.dist / 150); S.begin();
+    for (const p of this.pops) {
+      p.t += dt; const u = p.t;
+      for (let i = 0; i < 70; i++) {
+        const a = rnd(i * 3.7 + p.x) * 6.283, v = 3 + rnd(i * 1.9) * 7, up = 13 + rnd(i * 5.3) * 9, w = Math.max(0, u - rnd(i * 2.3) * 0.25), k = (1 - Math.exp(-w * 1.6)) / 1.6;
+        const y = 9 + (up * k * 1.7 - 2.6 * w * w) * big; if (y < 0.3) continue;
+        const c = PARTY[i % PARTY.length], s = big * (0.8 + 0.6 * Math.abs(Math.sin(u * 7 + i))); S.add(p.x + Math.cos(a) * v * k * 1.6 * big, y, p.z + Math.sin(a) * v * k * 1.6 * big, s, s * 0.35, s, Math.cos(a + u * 3), Math.sin(a + u * 3), c.r, c.g, c.b);
+      }
+    }
+    if (this.pops.length && this.pops[0].t > 5) this.pops.shift();
+    if (f) {
+      f.t += dt; f.dark += ((f.watch && f.t < f.len - 2.5 ? 1 : 0) - f.dark) * Math.min(1, dt * 1.8);
+      for (const p of f.people) p.t += dt * (0.8 + (p.hop || 0));
+      const n = Math.floor(f.t / SHOT), last = Math.floor((f.len - 5.5) / SHOT); // 最後の花火が消えるまで待つ
+      for (let j = Math.max(0, n - 6); j <= Math.min(n, last); j++) { this.burst(S, f, j, f.t - j * SHOT); if (j > last - 5) this.burst(S, f, j + 500, f.t - j * SHOT - 0.2); } // 最後は、いっぺんに
+      if (f.t > f.len) this.fest = null;
+    }
+    S.end();
+  }
+  /** 花火1発。u=打ち上げてからの秒数 */
+  burst(S, f, j, u) {
+    if (u < 0) return;
+    const RISE = 0.9, side = (rnd(j * 3.1 + 1) - 0.5) * 120, deep = 150 + (rnd(j * 7.7 + 2) - 0.5) * 60, h = 58 + rnd(j * 5.9 + 3) * 28, x = f.x + f.dx * deep - f.dz * side, z = f.z + f.dz * deep + f.dx * side;
+    if (u < RISE) { const k = u / RISE, y = h * (1 - (1 - k) * (1 - k)); for (let i = 0; i < 4; i++) S.add(x, Math.max(1, y - i * 2.6), z, 1.1 - i * 0.22, 1.8, 1.1 - i * 0.22, 0, 1, 1, 0.8, 0.45); return; }
+    const kind = j % 4, v = u - RISE, L = kind === 3 ? 3 : 2.2; if (v > L) return;
+    const R = (kind === 3 ? 25 : 19) + rnd(j * 2.7) * 9, N = 84, c0 = PARTY[Math.floor(rnd(j * 9.1) * PARTY.length)], c1 = PARTY[Math.floor(rnd(j * 4.3 + 5) * PARTY.length)], tw = this.shadows ? 3 : 1; // 重い時は、尾をひかない
+    for (let i = 0; i < N; i++) {
+      const y = 1 - (i + 0.5) / N * 2, q = Math.sqrt(1 - y * y), a = i * 2.39996 + j, in2 = kind === 1 && i % 2, r0 = R * (in2 ? 0.5 : 1);
+      for (let t = 0; t < tw; t++) {
+        const w = v - t * 0.07; if (w < 0) continue;
+        const r = r0 * (1 - Math.exp(-w * 2.9)), k = 1 - w / L, s = (kind === 3 ? 1.5 : 1.9) * Math.sqrt(k) * (1 - t * 0.28) * (kind === 2 && k < 0.5 ? (Math.sin(u * 31 + i * 2) > 0 ? 1.3 : 0.2) : 1);
+        const c = kind === 3 ? GOLD : in2 ? c1 : c0, b = (0.55 + k * 0.6) * (v < 0.12 ? 1.8 : 1);
+        S.add(x + Math.cos(a) * q * r, h + y * r - (kind === 3 ? 4.6 : 2.4) * w * w, z + Math.sin(a) * q * r, s, s, s, 0, 1, c.r * b, c.g * b, c.b * b);
+      }
+    }
+  }
+
   /** 買った土地の境目（黄色い線）と、土地を買う時の色 */
   setLand(land, show) {
     for (const m of this.landMesh || []) { this.scene.remove(m); m.geometry.dispose(); m.material.dispose(); }
@@ -978,23 +1029,24 @@ export class View {
     // 近い時だけ、顔・髪型つきの人にかえる
     const F = this.folk, all = [F.body, F.head, F.face, F.bag, ...F.hair], close = near && (this.cam.dist < 130 || this.ride), P = this.camera.position;
     for (const b of all) b.begin();
-    if (close) for (const w of tr.walkers) {
+    const folk = this.fest ? tr.walkers.concat(this.fest.people) : tr.walkers;
+    if (close) for (const w of folk) {
       if (w === hideId) continue;
-      const L = w.look, y = Y.walk + Math.abs(Math.sin(w.t * 6)) * 0.05, q = col(w.color), far = Math.hypot(w.x - P.x, w.z - P.z) > 190;
+      const L = w.look, y = Y.walk + Math.abs(Math.sin(w.t * 6)) * (w.hop || 0.05), q = col(w.color), far = Math.hypot(w.x - P.x, w.z - P.z) > 190;
       const k = w.kid ? .74 : 1; if (far) { man.add(w.x, y, w.z, k, k, k, w.dx, w.dz, q.r, q.g, q.b); continue; }
       const s = col(L.skin), h = col(L.style === 3 ? L.hat : L.hair);
       if (L.bag) { const g = col(L.bag); F.bag.add(w.x, y, w.z, k, k, k, w.dx, w.dz, g.r, g.g, g.b); }
       F.body.add(w.x, y, w.z, k, k, k, w.dx, w.dz, q.r, q.g, q.b); F.head.add(w.x, y, w.z, k, k, k, w.dx, w.dz, s.r, s.g, s.b);
       F.hair[L.style].add(w.x, y, w.z, k, k, k, w.dx, w.dz, h.r, h.g, h.b); F.face.add(w.x, y, w.z, k, k, k, w.dx, w.dz, 1, 1, 1, L.face, moodOf(w.sat));
-    } else if (near) for (const w of tr.walkers) { const q = col(w.color), k = w.kid ? .74 : 1; man.add(w.x, Y.walk + Math.abs(Math.sin(w.t * 6)) * 0.07, w.z, k, k, k, w.dx, w.dz, q.r, q.g, q.b); }
+    } else if (near) for (const w of folk) { const q = col(w.color), k = w.kid ? .74 : 1; man.add(w.x, Y.walk + Math.abs(Math.sin(w.t * 6)) * 0.07, w.z, k, k, k, w.dx, w.dz, q.r, q.g, q.b); }
     car.end(); truck.end(); man.end(); bus.end(); train.end(); band.end(); for (const b of all) b.end();
   }
 
   // ---------- 空の色と明るさ ----------
   setTime(hour, always) {
     const h = always ? 12 : hour;
-    const day = smooth(4.6, 7, h) * (1 - smooth(17.2, 19.6, h));
-    const dusk = Math.max(0, 1 - Math.abs(h - 5.9) / 1.4, 1 - Math.abs(h - 18.1) / 1.5);
+    const lit = 1 - (this.fest ? this.fest.dark : 0), day = smooth(4.6, 7, h) * (1 - smooth(17.2, 19.6, h)) * lit; // 花火を見る時は、空を暗くする
+    const dusk = lit * Math.max(0, 1 - Math.abs(h - 5.9) / 1.4, 1 - Math.abs(h - 18.1) / 1.5);
     this.night.value = 1 - smooth(0.12, 0.62, day);
     const sky = C(0x24344f).lerp(C(0xcfe3ee), day).lerp(C(0xf0b48a), dusk * 0.55);
     this.scene.background.copy(sky); this.scene.fog.color.copy(sky);
@@ -1035,7 +1087,7 @@ export class View {
     } else {
       const pitch = Math.max(0.2, Math.min(1.5, lerp(lerp(0.3, 0.62, smooth(12, 60, c.dist)), 1.05, smooth(100, 1300, c.dist)) + c.tilt)), up = 1.35 * (1 - smooth(14, 60, c.dist));
       cam.position.set(c.x + Math.sin(c.yaw) * Math.cos(pitch) * c.dist, Math.sin(pitch) * c.dist + up, c.z + Math.cos(c.yaw) * Math.cos(pitch) * c.dist);
-      cam.lookAt(c.x, up, c.z);
+      cam.lookAt(c.x, up + (this.fest ? this.fest.dark * c.dist * 0.3 : 0), c.z);
       cam.near = Math.max(0.6, c.dist * 0.06);
       const g = heightAt(cam.position.x, cam.position.z) + Math.min(8, c.dist * 0.16); if (cam.position.y < g) cam.position.y = g;
     }

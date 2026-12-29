@@ -38,7 +38,7 @@ const ui = W.ui = new UI(W);
 
 W.start = (slot, data, name) => {
   fresh();
-  W.view.follow = null;
+  W.view.follow = null; W.view.fest = null; W.view.pops = [];
   W.slot = slot; W.past = [];
   if (data) store.unpack(W, data); else { W.city.name = name; Object.assign(W.view.want, { x: -640, z: 10, dist: 480, yaw: 0, tilt: 0 }); }
   W.traffic.reset();
@@ -47,7 +47,7 @@ W.start = (slot, data, name) => {
   ui.begin();
   store.save(W, slot);
 };
-W.stop = () => { if (W.playing) store.save(W, W.slot); W.playing = false; W.view.ride = null; ui.title(); };
+W.stop = () => { if (W.playing) store.save(W, W.slot); W.playing = false; W.view.ride = null; W.view.fest = null; W.view.pops = []; ui.title(); };
 /** 建てる前の街をおぼえておく（5回ぶん） */
 W.mark = () => { W.past.push(JSON.stringify(store.pack(W))); if (W.past.length > 5) W.past.shift(); };
 W.undo = () => {
@@ -131,6 +131,7 @@ W.step = (dt, now = performance.now()) => {
   view.setPlanes(roads.airport);
   view.setLights(tr);
   view.setAlive(alive);
+  view.setFest(dt);
 };
 addEventListener('resize', () => W.view.resize());
 document.addEventListener('visibilitychange', () => { if (document.hidden) W.saveNow(); last = performance.now(); });

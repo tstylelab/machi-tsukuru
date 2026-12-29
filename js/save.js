@@ -21,8 +21,8 @@ export function pack(W) {
     return a;
   });
   return {
-    app: 'machi', v: 6, at: Date.now(), nodes, edges, lots,
-    city: { name: C.name, money: Math.round(C.money), loan: C.loan, tax: C.tax, month: C.month, hour: C.hour, best: C.best, goal: C.goal, last: C.last, pop: C.pop, clean: C.clean, grace: C.grace, grace2: C.grace2, grace3: C.grace3, hist: C.hist, toll: Math.round(C.toll), tollLast: C.tollLast === null ? null : Math.round(C.tollLast), transit: W.transit.pack(), port: R.airport ? R.airport.pack() : null, areas: C.areas.map(a => ({ name: a.name, x: r1(a.x), z: r1(a.z) })), land: R.land.list(), cuts: [...ground.cuts] },
+    app: 'machi', v: 7, at: Date.now(), nodes, edges, lots,
+    city: { name: C.name, money: Math.round(C.money), loan: C.loan, tax: C.tax, month: C.month, hour: C.hour, best: C.best, goal: C.goal, last: C.last, pop: C.pop, clean: C.clean, grace: C.grace, grace2: C.grace2, grace3: C.grace3, hist: C.hist, wish: C.wishes.pack(), toll: Math.round(C.toll), tollLast: C.tollLast === null ? null : Math.round(C.tollLast), transit: W.transit.pack(), port: R.airport ? R.airport.pack() : null, areas: C.areas.map(a => ({ name: a.name, x: r1(a.x), z: r1(a.z) })), land: R.land.list(), cuts: [...ground.cuts] },
     cam: { ...W.view.want },
   };
 }
@@ -80,6 +80,7 @@ export function unpack(W, d) {
   C.hist = (Array.isArray(c.hist) ? c.hist : []).filter(a => Array.isArray(a) && a.length === 4 && a.every(Number.isFinite)).slice(-HIST);
   C.areas = (Array.isArray(c.areas) ? c.areas : []).filter(a => a && typeof a === 'object').slice(0, 30).map(a => ({ name: String(a.name || '').slice(0, 10) || '地区', x: num(a.x, -1000, 1000, 0), z: num(a.z, -1000, 1000, 0) }));
   C.toll = num(c.toll, 0, 1e9, 0); C.tollLast = Number.isFinite(c.tollLast) ? num(c.tollLast, 0, 1e9, 0) : null;
+  C.wishes.unpack(c.wish); C.was = {};
   C.air.fill(0);
   W.transit.unpack(c.transit); L.railV = W.transit.version;
   C.scan();

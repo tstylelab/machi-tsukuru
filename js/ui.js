@@ -1,14 +1,17 @@
 // 操作画面：指やマウスの動き、ボタン、お知らせ、お金の画面
-import { ROAD, HIGH } from './roads.js';
+import { ROAD, HIGH, pointAt } from './roads.js';
 import { KIND, FAC, ZONE_NAME, MOVE, moveCost, running } from './buildings.js';
 import { isWater, ground, setCuts, digCheck, digVolume, blockAt, DIG, HALF } from './terrain.js';
-import { moodOf, portrait } from './people.js';
+import { moodOf, portrait, newLook } from './people.js';
+import { NAMES } from './traffic.js';
+import { WISH, wishText } from './wish.js';
 import { TRANSIT, COLORS } from './transit.js';
 import { VERSION } from './version.js';
 
 const WHY = { tax: '住民税', jam: '道のこみぐあい', job: '仕事の少なさ', shop: 'お店の少なさ', noise: '大通りや高速道路の音', power: '停電', water: '断水', air: '空気のよごれ', joy: '公園や神社', trash: 'たまったゴミ', crime: 'どろぼうの心配', vac: '近くの空き家', crowd: '満員のバスや電車', near: '駅やバス停の近さ', plane: '飛行機の音', school: '学校', care: '病院' };
 import { Airport, PORT } from './airport.js';
 import { GOALS } from './sim.js';
+import { SHOT } from './render.js';
 import { drawGraph } from './graph.js';
 import * as store from './save.js';
 
@@ -23,6 +26,11 @@ export function yen(v) {
   return s + (o ? o.toLocaleString() + '億' : '') + (r ? r.toLocaleString() + '万' : '') + '円';
 }
 const signed = v => (v >= 0 ? '+' : '') + yen(v);
+
+/** 新しい施設ができた時の、住民の声 */
+const NEWS = { school: '学校ができた！明日から楽しみ！', uni: '大学だ！たくさん勉強するぞ！', clinic: '近くに診療所ができて、安心だね', hospital: '大きな病院ができた！たよりになるね', park: '公園ができた！遊びに行こう！', shrine: 'おまいりに行こう！', koban: 'おまわりさん、よろしくね！', police: '警察署ができて、心強いね', engine: '消防署だ！消防車がかっこいい！', wind: '風車がまわってる！', solar: 'お日さまで電気ができるんだって！', dump: 'これで街がきれいになるね', burn: 'これで街がきれいになるね' };
+/** お願いした人。番号が同じなら、いつも同じ顔と名前になる */
+const person = w => { let s = w.who + 1; const dice = () => { s = (s * 16807) % 2147483647; return (s - 1) / 2147483646; }; dice(); return { look: newLook(WISH[w.k].kid, dice), name: NAMES[w.who % NAMES.length] }; };
 
 /** 施設をこわした時など、街の数をすぐ数え直す */
 const C0 = W => W.city.scan();
@@ -92,7 +100,8 @@ export class UI {
     if (C.grace > C.month) this.toast('ゲームが新しくなりました！「施設」で、電気・水・ゴミ集め・消防を用意してね', 7000);
     else if (C.calm) this.toast('ゲームが新しくなりました！1年のうちに「施設」でゴミ処理場と消防署を建ててね', 7000);
     C.onSay = (t, at, tone) => this.voice(t, at, tone);
-    C.onGoal = g => { this.toast(`人口${g.pop.toLocaleString()}人！「${g.rank}」になりました`, 4500); this.beep('good'); };
+    C.onGoal = g => this.party(g);
+    C.wishes.on = (w, how) => this.wishNews(w, how); this.wdone = []; this.wkey = ''; this.lastGoal = null; $('fest').hidden = true;
     this.setSpeed(1); this.refresh();
   }
 
@@ -502,7 +511,7 @@ export class UI {
     const P = this.planTransit(); if (!P || !P.ok) return this.no(P ? P.reason : '駅やバス停を置いてね');
     if (P.cost > C.money) return this.no(`お金が足りません（${yen(P.cost)}かかります）`);
     const lost = P.kind === 'rail' ? W.lots.list.filter(l => l.b && W.lots.underRail(l, [P])).length : 0;
-    const go = () => { W.mark(); C.money -= P.cost; const l = W.transit.add(P); W.roadsChanged(); this.beep('good'); this.setTool('look'); this.toast(`「${l.name}」が開通しました！`, 4000); this.showLine(l); this.refresh(); };
+    const go = () => { W.mark(); C.money -= P.cost; const l = W.transit.add(P); W.roadsChanged(); this.beep('good'); this.setTool('look'); this.toast(`「${l.name}」が開通しました！`, 4000); if (C.pop > 60) C.say(P.kind === 'rail' ? '電車が開通した！さっそく乗りに行こう！' : 'バスが来た！これでお出かけが楽になるね', l.stops.find(s => !s.out), 'good', 24, 'newline'); this.showLine(l); this.refresh(); };
     return lost ? this.confirm('線路を作りますか？', `線路や駅の場所にある建物${lost}けんが、なくなります。ねだんは${yen(P.cost)}です。`, '作る', go) : go();
   }
   /** タップした所の、駅・バス停・電車 */
@@ -534,7 +543,7 @@ export class UI {
     if (F.need > C.pop) return this.no(`人口が${F.need.toLocaleString()}人になると建てられるよ`);
     if (F.wet && !this.nearWater(l)) return this.no('浄水場は、川か海の近くに建ててね');
     if (F.cost > C.money) return this.no('お金が足りません');
-    W.mark(); C.money -= F.cost; W.lots.place(l, this.fac); C.scan(); this.beep('build');
+    W.mark(); C.money -= F.cost; W.lots.place(l, this.fac); C.scan(); this.beep('build'); if (NEWS[this.fac] && C.pop > 60 && C.connected(l)) C.say(NEWS[this.fac], l, 'good', 40, 'new' + this.fac);
     this.toast(`${F.name}ができました`); if (!C.connected(l)) this.toast('となり町への道とつなぐと、動きはじめるよ'); this.refresh();
   }
   nearWater(l) { for (let r = 20; r <= 120; r += 20) for (let i = 0; i < 16; i++) if (isWater(l.x + Math.cos(i * Math.PI / 8) * r, l.z + Math.sin(i * Math.PI / 8) * r)) return true; return false; }
@@ -600,12 +609,13 @@ export class UI {
   /** 地図の上の名札（地区の名前・土地のねだん） */
   labels() {
     const W = this.W, V = W.view, C = W.city, L = W.roads.land, buy = this.tool === 'land';
-    const key = buy ? 'b' + L.version : 'a' + C.areas.map(a => a.name).join('|');
+    const ask = C.wishes.list.filter(w => w.x !== undefined), key = buy ? 'b' + L.version : 'a' + C.areas.map(a => a.name).join('|') + '/' + ask.map(w => w.id).join();
     if (key !== this.labKey || this.labCity !== C.areas) {
       this.labKey = key; this.labCity = C.areas; const box = $('labels'); box.innerHTML = ''; this.labs = [];
       const add = (x, z, html, cls, fn) => { const b = document.createElement('button'); b.className = 'lab ' + cls; b.innerHTML = html; b.onclick = fn; box.append(b); this.labs.push({ b, x, z }); };
       if (buy) for (let k = 0; k < 25; k++) { if (L.canBuy(k)) { const c = L.center(k); add(c.x, c.z, `${yen(L.price(k))}<small>${L.flat(k) > 0.8 ? '平らな土地' : L.flat(k) > 0.35 ? '山や水もある' : 'ほとんど山か水'}</small>`, 'buy', () => this.buyLand(k)); } }
-      else for (const a of C.areas) add(a.x, a.z, esc(a.name), '', () => (this.tool === 'name' ? this.nameArea(a, a) : this.showArea(a)));
+      else for (const w of ask) add(w.x, w.z, 'お願い', 'ask', () => { if (C.wishes.has(w)) this.showWish(w); });
+      if (!buy) for (const a of C.areas) add(a.x, a.z, esc(a.name), '', () => (this.tool === 'name' ? this.nameArea(a, a) : this.showArea(a)));
     }
     for (const l of this.labs) {
       const s = V.screen(l.x, buy ? 2 : 22, l.z), on = s.ok && s.x > -80 && s.y > -30 && s.x < innerWidth + 80 && s.y < innerHeight + 30;
@@ -751,7 +761,9 @@ export class UI {
     if (r) { const lim = v => Math.max(-980, Math.min(980, v)); Object.assign(V.want, { x: lim(r.car.x), z: lim(r.car.z), dist: r.car.y > 60 ? 500 : 170 }); Object.assign(V.cam, V.want); }
   }
   frame() {
-    const V = this.W.view, r = V.ride;
+    const V = this.W.view, r = V.ride, f = V.fest;
+    if (this.festive !== !!(f && f.watch)) { this.festive = !!(f && f.watch); $('hud').classList.toggle('festive', this.festive); }
+    if (f && f.watch) { const n = Math.floor((f.t - 0.9) / SHOT); if (n !== this.shot) { this.shot = n; if (n >= 0 && n * SHOT < f.len - 5.5) this.boom(); } }
     if (this.W.playing && !r) this.labels();
     if (r) {
       if (r.car.kind === 'train' && !(this.W.transit.lines.includes(r.car.line) && r.car.line.trains.includes(r.car.t))) return this.leaveRide();
@@ -772,9 +784,9 @@ export class UI {
     $('sat').textContent = C.pop ? Math.round(C.sat) : '-'; $('sat').className = C.pop && C.sat < 45 ? 'bad' : '';
     [C.want.home, C.want.shop, C.want.factory].forEach((v, i) => { $('w' + (i + 1)).style.height = Math.max(0, v) * 100 + '%'; });
     for (const [id, u] of [['uP', C.power], ['uW', C.water], ['uG', C.trash]]) { const v = Math.round(u.need / u.have * 100), e = $(id); e.textContent = v > 100 ? '足りない！' : v + '%'; e.className = v > 100 ? 'bad' : v > 88 ? 'warn' : 'good'; }
-    this.goal();
+    this.goal(); this.wishBox();
     const k = this.card;
-    if (k && !$('card').matches(':active')) { if (k.area) this.showArea(k.area); else if (k.port) { if (this.W.roads.airport === k.port) this.showPort(); else this.closeCard(); } else if (k.line) { if (this.W.transit.lines.includes(k.line)) this.showLine(k.line); else this.closeCard(); } else if (k.walker) { if (k.walker.gone) this.closeCard(); } else if (k.car) { if (k.car.gone) this.closeCard(); else this.showCar(k.car); } else if (k.lot) { if (k.lot.alive) this.showLot(k.lot); else this.closeCard(); } else if (k.road) { if (this.W.roads.edges[k.road.id] === k.road) this.showRoad(k.road); else this.closeCard(); } }
+    if (k && !$('card').matches(':active')) { if (k.wish) { if (C.wishes.has(k.wish)) this.showWish(k.wish); else this.closeCard(); } else if (k.area) this.showArea(k.area); else if (k.port) { if (this.W.roads.airport === k.port) this.showPort(); else this.closeCard(); } else if (k.line) { if (this.W.transit.lines.includes(k.line)) this.showLine(k.line); else this.closeCard(); } else if (k.walker) { if (k.walker.gone) this.closeCard(); } else if (k.car) { if (k.car.gone) this.closeCard(); else this.showCar(k.car); } else if (k.lot) { if (k.lot.alive) this.showLot(k.lot); else this.closeCard(); } else if (k.road) { if (this.W.roads.edges[k.road.id] === k.road) this.showRoad(k.road); else this.closeCard(); } }
   }
   goal() {
     const { city: C, roads: R, lots: L } = this.W;
@@ -794,13 +806,92 @@ export class UI {
     if ($('goalText').textContent !== t) $('goalText').textContent = t;
     $('goalBar').style.width = Math.max(0, Math.min(1, p)) * 100 + '%';
   }
-  voice(text, at, tone) {
+  // ---------- 住民のお願い ----------
+  wishNews(w, how) {
+    if (how === 'new') this.beep('tap');
+    if (how === 'gone') this.toast(`「${WISH[w.k].name}」のお願いは、場所がなくなったので終わりました`, 4000);
+    if (how === 'done') {
+      const p = person(w), at = w.x === undefined ? null : { x: w.x, z: w.z }, V = this.W.view; this.beep('good');
+      this.voice(`${p.name}さん「${WISH[w.k].thanks}」`, at, 'good', 16000); this.toast(`お願いをかなえた！お礼に${yen(w.pay)}もらいました`, 5000);
+      V.pop(at ? at.x : V.cam.x, at ? at.z : V.cam.z); this.wdone.push({ w, t: performance.now() + 9000 });
+    }
+  }
+  /** 左上の札 */
+  wishBox() {
+    const C = this.W.city, box = $('wishes'), now = performance.now(); this.wdone = this.wdone.filter(d => d.t > now && !C.wishes.list.some(w => w.k === d.w.k)); // 「戻す」で、もう一度たのまれた時は消す
+    const L = [...this.wdone.map(d => ({ w: d.w, st: 'done' })), ...C.wishes.list.map(w => ({ w, st: w.yes ? 'on' : 'new' }))].slice(0, 3), key = L.map(o => o.w.id + o.st).join();
+    if (key !== this.wkey || box.children.length !== L.length) {
+      this.wkey = key; box.textContent = '';
+      for (const { w, st } of L) {
+        const p = person(w), b = document.createElement('button'), cv = document.createElement('canvas'), d = document.createElement('div'); b.className = 'wish ' + st; cv.width = cv.height = 84;
+        d.innerHTML = `<b></b><small></small>${st === 'done' ? '' : '<div class="bar"><i></i></div>'}`; d.firstChild.textContent = WISH[w.k].name; b.append(cv, d); portrait(cv, p.look, st === 'done' ? 0 : st === 'on' ? 1 : 2);
+        d.children[1].textContent = st === 'done' ? `${p.name}さん「ありがとう！」` : st === 'new' ? `${p.name}さんから、お願い` : ''; if (st !== 'done') b.onclick = () => { if (C.wishes.has(w)) this.showWish(w); };
+        box.append(b);
+      }
+    }
+    L.forEach(({ w, st }, i) => { if (st !== 'on') return; if (!w.say) C.wishes.look(w); const d = box.children[i].lastChild; if (d.children[1].textContent !== w.say) d.children[1].textContent = w.say; d.querySelector('i').style.width = w.p * 100 + '%'; });
+  }
+  showWish(w) {
+    const X = this.W.city.wishes, p = person(w), K = WISH[w.k]; if (!w.say) X.look(w);
+    this.card = { wish: w };
+    this.showCard(`<div class="who"><canvas id="face" width="168" height="168"></canvas><div><h3>${p.name}さんのお願い</h3><p>「${esc(wishText(w, 'text'))}」</p></div></div>
+      <dl><dt>お礼</dt><dd class="good">${yen(w.pay)}</dd></dl><p><b>${esc(wishText(w, 'goal'))}</b><br>${esc(w.say)}</p><p>ヒント：${K.hint}</p>
+      <div class="row">${w.yes ? '' : '<button class="btn main" id="wY">引きうける</button>'}${w.x === undefined ? '' : '<button class="btn" id="wS">場所を見る</button>'}<button class="btn" id="wN">やめておく</button></div>`);
+    portrait($('face'), p.look, w.yes ? 1 : 2);
+    if ($('wY')) $('wY').onclick = () => { X.accept(w); this.beep('good'); this.toast('引きうけた！ゆっくりでいいよ。時間切れはないからね', 3500); this.showWish(w); this.wishBox(); };
+    if ($('wS')) $('wS').onclick = () => Object.assign(this.W.view.want, { x: w.x, z: w.z, dist: 230 });
+    $('wN').onclick = () => { X.drop(w); this.beep('tap'); this.closeCard(); this.toast('わかった。また今度ね'); this.wishBox(); };
+  }
+
+  // ---------- 街が育った時のお祝い ----------
+  /** みんなが集まる場所：人がいちばん多いあたりの道 */
+  square() {
+    const W = this.W; let x = 0, z = 0, n = 0; for (const l of W.lots.list) if (l.zone === 1 && l.b) { x += l.x * l.b.occ; z += l.z * l.b.occ; n += l.b.occ; }
+    if (n) { x /= n; z /= n; } else { x = W.view.want.x; z = W.view.want.z; }
+    const r = W.roads.nearestEdge(x, z, 1500); return r ? { x: r.x, z: r.z, e: r.e, s: r.s } : { x, z, e: null };
+  }
+  fest(g) {
+    const V = this.W.view, p = this.square(), o = {}, P = []; let dx = 0, dz = -1;
+    if (p.e) {
+      pointAt(p.e, p.s, o); const s = o.dx * -Math.sin(V.want.yaw) + o.dz * -Math.cos(V.want.yaw) < 0 ? -1 : 1; dx = o.dx * s; dz = o.dz * s; // 道の先に花火が見えるように
+      const e = p.e, a = e.trimA + 1.5, b = e.len - e.trimB - 1.5;
+      for (let i = 0; i < 44 && b > a; i++) {
+        const sd = i % 2 ? 1 : -1, s = p.s + ((i >> 1) - 11) * 1.5 + Math.random(), t = s < a || s > b ? a + Math.random() * (b - a) : s, kid = i % 4 === 1; pointAt(e, t, o); const w = (ROAD[e.type].cw + 0.5 + Math.random() * (ROAD[e.type].hw - ROAD[e.type].cw - 0.8)) * sd;
+        P.push({ x: o.x + o.dz * w, z: o.z - o.dx * w, dx, dz, look: newLook(kid), color: [0xc94f4f, 0x3f6fb0, 0xf0ede4, 0xe0a63c, 0x7fa36b, 0x8a6bb0, 0xf08a5a][i % 7], sat: 95, kid, t: Math.random() * 6, hop: 0.12 + Math.random() * 0.3 });
+      }
+    }
+    V.startFest(p.x, p.z, dx, dz, GOALS.indexOf(g), P); this.shot = -9;
+  }
+  party(g) {
+    this.lastGoal = g; this.fest(g); this.beep('good');
+    const prev = GOALS[GOALS.indexOf(g) - 1], N = [...Object.values(FAC), ROAD[HIGH]].filter(f => f.need > prev.pop && f.need <= g.pop).map(f => f.name), box = $('fest');
+    box.innerHTML = `<h2>「${g.rank}」になりました！</h2><p>人口${g.pop.toLocaleString()}人。お祝い金${yen(g.gift)}がとどきました</p>${N.length ? `<p>新しく作れる：${N.join('・')}</p>` : ''}<div class="row"><button class="main" id="fV">お祝いを見に行く</button><button id="fN">閉じる</button></div>`;
+    box.hidden = false; clearTimeout(this._f); this._f = setTimeout(() => { box.hidden = true; }, 20000);
+    $('fV').onclick = () => this.watch(g); $('fN').onclick = () => { box.hidden = true; };
+  }
+  /** 花火のよく見える場所へ行く */
+  watch(g) {
+    const V = this.W.view; $('fest').hidden = true; this.leaveRide(); this.setTool('look'); this.setLayer(''); this.closeCard(); this.fest(g);
+    const f = V.fest; f.watch = true; const y = Math.atan2(-f.dx, -f.dz);
+    Object.assign(V.want, { x: f.x - f.dx * 16, z: f.z - f.dz * 16, dist: 46, tilt: -0.43, yaw: V.cam.yaw + Math.atan2(Math.sin(y - V.cam.yaw), Math.cos(y - V.cam.yaw)) });
+  }
+  /** 花火の「ドン」という音 */
+  boom() {
+    if (!this.W.sound) return;
+    try {
+      const A = this.audio || (this.audio = new AudioContext()); if (A.state === 'suspended') A.resume();
+      if (!this.noise) { const b = this.noise = A.createBuffer(1, A.sampleRate * 0.8, A.sampleRate), d = b.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = (Math.random() * 2 - 1) * Math.exp(-i / A.sampleRate * 7); }
+      const s = A.createBufferSource(), f = A.createBiquadFilter(), g = A.createGain(); s.buffer = this.noise; f.type = 'lowpass'; f.frequency.value = 260 + Math.random() * 160; g.gain.value = 0.32; s.connect(f).connect(g).connect(A.destination); s.start();
+    } catch { /* 音が出せない端末でも見られる */ }
+  }
+
+  voice(text, at, tone, ms = 11000) {
     if (/停電|こわれた|水が出ない|火事だ/.test(text)) this.beep('bad');
     const b = document.createElement('button'); b.className = `voice ${tone}`; b.textContent = text;
     if (at) { const s = document.createElement('small'); s.textContent = 'タップして見に行く'; b.append(s); }
     b.onclick = () => { if (at && !this.W.view.ride) Object.assign(this.W.view.want, { x: at.x, z: at.z, dist: 260 }); b.remove(); };
     const box = $('voices'); box.prepend(b); while (box.children.length > 3) box.lastChild.remove();
-    setTimeout(() => b.remove(), 11000);
+    setTimeout(() => b.remove(), ms);
   }
   toast(t, ms = 2600) { const e = $('toast'); e.textContent = t; e.classList.add('on'); clearTimeout(this._t); this._t = setTimeout(() => e.classList.remove('on'), ms); }
   /** 調べる地図：heat=渋滞、air=空気、util=電気と水 */
@@ -844,7 +935,11 @@ export class UI {
     draw();
   }
   /** 街の記録（グラフ） */
-  graph() { this.panel('<h2>街の記録</h2><div id="gBox"></div><div class="row foot"><button class="btn main" data-x>閉じる</button></div>'); drawGraph($('gBox'), this.W.city, yen); }
+  graph() {
+    const C = this.W.city, g = GOALS[C.goal - 1];
+    this.panel(`<h2>街の記録</h2><p>かなえたお願い：<b>${C.wishes.done}</b>こ</p><div id="gBox"></div><div class="row foot">${C.goal > 1 ? `<button class="btn" id="gF">「${g.rank}」のお祝いをもう一度見る</button>` : ''}<button class="btn main" data-x>閉じる</button></div>`); drawGraph($('gBox'), C, yen);
+    if ($('gF')) $('gF').onclick = () => { this.close(); this.watch(g); };
+  }
   menu() {
     const W = this.W, q = W.quality;
     this.panel(`<h2>メニュー</h2>

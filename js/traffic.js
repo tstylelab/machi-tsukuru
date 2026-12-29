@@ -4,7 +4,7 @@ import { newLook } from './people.js';
 
 const CAR_LEN = 4.6, TRUCK_LEN = 7.2, GAP = 1.8, ACC = 3.2, BRAKE = 5;
 const CYCLE = 20; // 信号の1周（秒）
-const NAMES = ['さとう', 'すずき', 'たかはし', 'たなか', 'いとう', 'わたなべ', 'やまもと', 'なかむら', 'こばやし', 'かとう', 'よしだ', 'やまだ', 'ささき', 'まつもと', 'いのうえ', 'きむら', 'はやし', 'しみず', 'もり', 'いけだ'];
+export const NAMES = ['さとう', 'すずき', 'たかはし', 'たなか', 'いとう', 'わたなべ', 'やまもと', 'なかむら', 'こばやし', 'かとう', 'よしだ', 'やまだ', 'ささき', 'まつもと', 'いのうえ', 'きむら', 'はやし', 'しみず', 'もり', 'いけだ'];
 const PAINT = [0xf2f2ee, 0xf2f2ee, 0xd9dcdf, 0x2b2e33, 0x2b2e33, 0x8b9197, 0xb5352e, 0x2f5f9e, 0x5a7f9c, 0xe3c14b, 0x4d7a5b, 0xd98aa0];
 
 export class Traffic {

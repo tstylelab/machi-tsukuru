@@ -72,7 +72,7 @@ nav button.on { background: var(--sign); color: #fff; } nav button.on svg { colo
 .options { flex-wrap: wrap; justify-content: center; max-width: calc(100vw - 24px); } .options:has(.facs) { flex-direction: column; } .options:has(.lines) { flex-direction: row; } .lines button { min-height: 44px; display: flex; align-items: center; gap: 7px; } .lines i, .dot { display: inline-block; width: 13px; height: 13px; border-radius: 50%; margin-right: 6px; } .lines i { margin: 0; } .step { display: flex; align-items: center; gap: 8px; margin-top: 6px; } .step span { flex: 1; font-weight: 500; } .step b { min-width: 38px; text-align: center; } .step .btn { width: 48px; padding: 0; font-size: 20px; }
 .ride { position: absolute; left: 50%; bottom: 18px; transform: translateX(-50%); background: var(--paper); border-radius: 14px; padding: 10px 12px 10px 18px; box-shadow: var(--sh); display: flex; gap: 10px; align-items: center; white-space: nowrap; }
 .ride div { min-width: 180px; } .ride span { display: block; font-size: 13px; color: var(--sub); font-variant-numeric: tabular-nums; } .ride button { min-height: 48px; padding: 0 16px; border-radius: 10px; background: #ece8dc; } .ride button.main { background: var(--sign); }
-#hud.riding .want, #hud.riding nav, #hud.riding .options, #hud.riding .goal, #hud.riding .card, #hud.riding .layers, #hud.riding .util, #hud.riding .labels, #hud.riding #undo { display: none !important; }
+#hud.riding .want, #hud.riding nav, #hud.riding .options, #hud.riding .goal, #hud.riding .card, #hud.riding .layers, #hud.riding .util, #hud.riding .labels, #hud.riding .wishes, #hud.riding #undo { display: none !important; }
 
 .veil { position: fixed; inset: 0; background: rgba(20, 32, 52, .42); display: grid; place-items: center; padding: 16px; z-index: 5; }
 .veil section { background: var(--paper); border-radius: 18px; padding: 22px 26px; width: min(620px, 100%); max-height: calc(100vh - 32px); overflow: auto; touch-action: pan-y; box-shadow: 0 12px 40px rgba(10, 20, 40, .35); }
@@ -93,14 +93,28 @@ table { width: 100%; border-collapse: collapse; font-size: 15px; } td { padding:
 .slot .del { width: 60px; border-radius: 12px; color: #fff; background: var(--sign-d); display: grid; place-items: center; }
 #toast { position: fixed; left: 50%; top: 40%; transform: translate(-50%, -8px); background: var(--ink); color: #fff; border-radius: 12px; padding: 11px 20px; opacity: 0; transition: opacity .2s, transform .2s; pointer-events: none; z-index: 6; max-width: 80vw; text-align: center; } #toast.on { opacity: 1; transform: translate(-50%, 0); }
 
+/* 住民のお願い */
+.wishes { position: absolute; top: 204px; left: 12px; display: grid; gap: 8px; width: 262px; pointer-events: none !important; }
+.wish { pointer-events: auto; display: flex; gap: 10px; align-items: center; text-align: left; background: var(--paper); border-radius: 12px; padding: 7px 12px 7px 8px; box-shadow: var(--sh); font-size: 14px; line-height: 1.35; min-height: 58px; }
+.wish.new { box-shadow: inset 0 0 0 3px var(--yellow), var(--sh); animation: hello .9s ease-out 3; } .wish.done { box-shadow: inset 0 0 0 3px var(--good), var(--sh); }
+.wish canvas { width: 42px; height: 42px; border-radius: 8px; flex: none; } .wish div { flex: 1; min-width: 0; } .wish small { display: block; font-size: 12px; font-weight: 500; color: var(--sub); }
+.wish .bar { margin-top: 4px; } .wish.new .bar { display: none; }
+@keyframes hello { 0%, 60%, 100% { transform: none; } 15% { transform: translateX(6px); } 35% { transform: translateX(-3px); } }
+.lab.ask { background: var(--yellow); color: var(--ink); }
+/* 街が育った時のお祝い */
+#hud.festive .labels, #hud.festive .wishes, #hud.festive .voices, #hud.festive .want { display: none; }
+.fest { position: absolute; left: 50%; top: 92px; transform: translateX(-50%); background: var(--sign); color: #fff; border-radius: 16px; padding: 16px 28px 18px; box-shadow: inset 0 0 0 3px var(--sign), inset 0 0 0 5px #fff, var(--sh); text-align: center; z-index: 5; max-width: min(460px, calc(100vw - 24px)); animation: in .3s ease-out; }
+.fest h2 { margin: 0 0 2px; font-size: 25px; line-height: 1.4; } .fest p { margin: 4px 0; font-size: 14px; font-weight: 500; } .fest .row { display: flex; gap: 10px; justify-content: center; margin-top: 12px; }
+.fest button { min-height: 46px; padding: 0 18px; border-radius: 10px; background: rgba(255, 255, 255, .18); color: #fff; } .fest button.main { background: var(--yellow); color: var(--ink); }
+
 @media (max-width: 1360px) { nav button { width: 61px; } nav { gap: 3px; } }
 /* せまい画面（スマホなど） */
 @media (max-width: 960px) {
   nav button { width: 51px; height: 58px; font-size: 11px; } .want { bottom: 162px; } nav { gap: 1px; } .layers { bottom: 90px; } .options:not([hidden]) ~ .layers { bottom: 186px; } #hud:has(.facs) .want { display: none; } .card { bottom: 92px; } .options { bottom: 90px; } .chip b { font-size: 16px; } .sign { min-width: 190px; }
 }
-@media (max-width: 820px) { .util { top: 182px; } }
+@media (max-width: 820px) { .util { top: 182px; } .wishes { top: 228px; } .fest { top: 372px; } }
 @media (max-width: 640px) {
-  header { flex-wrap: wrap; gap: 6px; } .goal { top: 148px; max-width: 250px; } .util { top: 210px; } nav { gap: 0; padding: 4px; max-width: calc(100vw - 8px); overflow-x: auto; justify-content: flex-start; touch-action: pan-x; } nav button { width: 48px; flex: none; font-size: 10px; } nav hr { margin: 8px 0; } .options { max-width: calc(100vw - 12px); flex-wrap: wrap; justify-content: center; } .voices { top: 150px; width: 210px; } .speed button { width: 40px; height: 40px; } .round { width: 48px; height: 48px; } .ride { flex-wrap: wrap; width: calc(100vw - 24px); }
+  header { flex-wrap: wrap; gap: 6px; } .goal { top: 148px; max-width: 250px; } .util { top: 210px; } .wishes { top: 256px; width: 220px; } .fest { width: calc(100vw - 24px); top: 400px; } nav { gap: 0; padding: 4px; max-width: calc(100vw - 8px); overflow-x: auto; justify-content: flex-start; touch-action: pan-x; } nav button { width: 48px; flex: none; font-size: 10px; } nav hr { margin: 8px 0; } .options { max-width: calc(100vw - 12px); flex-wrap: wrap; justify-content: center; } .voices { top: 150px; width: 210px; } .speed button { width: 40px; height: 40px; } .round { width: 48px; height: 48px; } .ride { flex-wrap: wrap; width: calc(100vw - 24px); }
 }
 @media (max-width: 960px) { #hud:has(#layers:not([hidden])) .card { bottom: 186px; } }
 @media (max-height: 520px) { .goal { display: none; } }
