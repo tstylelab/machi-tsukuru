@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#17458f">
+<title>マチツクル</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='7' fill='%2317458f'/><path d='M6 26V14l6-5 6 5v12zM20 26V8h7v18z' fill='white'/></svg>">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-look" viewBox="0 0 24 24"><path d="M12 5C6.5 5 2.5 10 1.6 12 2.5 14 6.500 19 12 19s9.500-5 10.400-7C21.500 10 17.500 5 12 5zm0 11a4 4 0 1 1 0-8 4 4 0 0 1 0 8z"/></symbol>
+  <symbol id="i-road" viewBox="0 0 24 24"><path d="M8.200 3h3v3.500h1.600V3h3L21 21h-8.200v-3.500h-1.600V21H3zM11.200 9v5.500h1.600V9z"/></symbol>
+  <symbol id="i-home" viewBox="0 0 24 24"><path d="M12 3 2 11.500h3V21h5v-6h4v6h5v-9.500h3z"/></symbol>
+  <symbol id="i-shop" viewBox="0 0 24 24"><path d="M3 4h18l1.500 6a3 3 0 0 1-2.500 2V21H4v-9a3 3 0 0 1-2.500-2zm4 10v4h5v-4zm7 0v7h3.500v-7z"/></symbol>
+  <symbol id="i-factory" viewBox="0 0 24 24"><path d="M3 21V11l6 4v-4l6 4V3h4l1.500 18zm3-4v2h3v-2zm6 0v2h3v-2z"/></symbol>
+  <symbol id="i-break" viewBox="0 0 24 24"><path d="M9 3h6l1 2h5v3H3V5h5zM5 10h14l-1.200 11H6.200zm4 2 .4 7h1.600l-.3-7zm4.300 0-.3 7h1.600l.4-7z"/></symbol>
+  <symbol id="i-jam" viewBox="0 0 24 24"><path d="M8 2h8a2 2 0 0 1 2 2v16a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2zm4 2.500a2.300 2.300 0 1 0 0 4.600 2.300 2.300 0 0 0 0-4.600zm0 5.300a2.300 2.300 0 1 0 0 4.600 2.300 2.300 0 0 0 0-4.600zm0 5.300a2.300 2.300 0 1 0 0 4.600 2.300 2.300 0 0 0 0-4.600z"/></symbol>
+  <symbol id="i-money" viewBox="0 0 24 24"><path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zM8 6.500l4 5 4-5h2.300l-4 5.200H17V13h-4v1.500h4v1.300h-4V19h-2v-3.200H7v-1.300h4V13H7v-1.300h2.700l-4-5.200z"/></symbol>
+  <symbol id="i-car" viewBox="0 0 24 24"><path d="M6.500 5h11l2.500 6 1.500 1.500V19H19v-2H5v2H2.500v-6.500L4 11zm1.300 2-1.500 4h11.400l-1.500-4zM6 13a1.500 1.500 0 1 0 0 3 1.500 1.500 0 0 0 0-3zm12 0a1.500 1.500 0 1 0 0 3 1.500 1.500 0 0 0 0-3z"/></symbol>
+  <symbol id="i-menu" viewBox="0 0 24 24"><path d="M3 5h18v3H3zm0 5.500h18v3H3zM3 16h18v3H3z"/></symbol>
+  <symbol id="i-pause" viewBox="0 0 24 24"><path d="M6 4h4v16H6zm8 0h4v16h-4z"/></symbol>
+  <symbol id="i-p1" viewBox="0 0 24 24"><path d="M7 4l12 8-12 8z"/></symbol>
+  <symbol id="i-p2" viewBox="0 0 24 24"><path d="M3 5l9 7-9 7zm9 0 9 7-9 7z"/></symbol>
+  <symbol id="i-p3" viewBox="0 0 24 24"><path d="M1 6l7 6-7 6zm7 0 7 6-7 6zm7 0 7 6-7 6z"/></symbol>
+</svg>
+
+<canvas id="view"></canvas>
+
+<div id="hud" hidden>
+  <header>
+    <div class="sign" id="sign">
+      <div class="sign-top"><b id="cityName"></b><span id="rank"></span></div>
+      <div class="sign-row"><span class="big" id="pop">0</span><span>人</span><i></i><span id="date"></span></div>
+    </div>
+    <button class="chip money" id="moneyChip"><span>お金</span><b id="money"></b><em id="flow"></em></button>
+    <div class="chip"><span>満足度</span><b id="sat">-</b></div>
+    <div class="speed" id="speed">
+      <button data-s="0" aria-label="止める"><svg><use href="#i-pause"/></svg></button>
+      <button data-s="1" aria-label="ふつうの速さ"><svg><use href="#i-p1"/></svg></button>
+      <button data-s="2" aria-label="はやい"><svg><use href="#i-p2"/></svg></button>
+      <button data-s="4" aria-label="とてもはやい"><svg><use href="#i-p3"/></svg></button>
+    </div>
+    <button class="round" id="menuBtn" aria-label="メニュー"><svg><use href="#i-menu"/></svg></button>
+  </header>
+
+  <div class="goal" id="goal"><span id="goalText"></span><div class="bar"><i id="goalBar"></i></div></div>
+  <div class="voices" id="voices"></div>
+
+  <div class="want" title="どれだけ必要とされているか">
+    <span>ほしい度</span>
+    <div><i class="z1" id="w1"></i></div><div><i class="z2" id="w2"></i></div><div><i class="z3" id="w3"></i></div>
+    <small>住宅</small><small>お店</small><small>工場</small>
+  </div>
+
+  <div class="card" id="card" hidden></div>
+  <div class="tag" id="tag" hidden></div>
+  <div class="heatkey" id="heatkey" hidden><span>すいている</span><i></i><span>こんでいる</span></div>
+
+  <div class="options" id="options" hidden></div>
+  <nav id="tools">
+    <button data-t="look"><svg><use href="#i-look"/></svg>見る</button>
+    <button data-t="road"><svg><use href="#i-road"/></svg>道</button>
+    <button data-t="home" class="c1"><svg><use href="#i-home"/></svg>住宅</button>
+    <button data-t="shop" class="c2"><svg><use href="#i-shop"/></svg>お店</button>
+    <button data-t="factory" class="c3"><svg><use href="#i-factory"/></svg>工場</button>
+    <button data-t="break"><svg><use href="#i-break"/></svg>こわす</button>
+    <hr>
+    <button data-a="heat"><svg><use href="#i-jam"/></svg>渋滞</button>
+    <button data-a="budget"><svg><use href="#i-money"/></svg>お金</button>
+    <button data-a="ride"><svg><use href="#i-car"/></svg>乗る</button>
+  </nav>
+
+  <div class="ride" id="ride" hidden>
+    <div><b id="rideName"></b><span id="rideInfo"></span></div>
+    <button id="rideView">視点をかえる</button><button id="rideNext">ほかの車</button><button id="rideOff" class="main">おりる</button>
+  </div>
+</div>
+
+<div class="veil" id="panel" hidden><section id="panelBody"></section></div>
+
+<div id="title">
+  <div class="title-in">
+    <h1>マチツクル</h1>
+    <p>道を引いて、街を育てて、渋滞をなくそう。</p>
+    <div id="slots"></div>
+  </div>
+</div>
+<div id="toast" role="status"></div>
+<input type="file" id="file" accept=".json,application/json" hidden>
+<noscript>このゲームはJavaScriptを使います。</noscript>
+<script type="module" src="js/main.js"></script>
+</body>
+</html>

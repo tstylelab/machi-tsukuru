@@ -1,0 +1,359 @@
+// 街の計算：人口・仕事・お金・住民の気持ち。1時間ごとに進む
+import { ROAD, BRIDGE } from './roads.js';
+import { KIND, ZONE_NAME, newBuilding } from './buildings.js';
+
+export const HOUR_SEC = 2.5;           // ゲームの1時間 = 2.5秒（ふつうの速さ）
+const OKU = 1e8, MAN = 1e4;
+export const START_MONEY = 20 * OKU;
+
+export const GOALS = [
+  { pop: 0, rank: '開拓地' },
+  { pop: 100, rank: '集落' },
+  { pop: 500, rank: '小さな村' },
+  { pop: 1500, rank: '村' },
+  { pop: 5000, rank: '町' },
+  { pop: 15000, rank: '大きな町' },
+  { pop: 30000, rank: '市' },
+  { pop: 60000, rank: '大きな市' },
+  { pop: 100000, rank: '大都市' },
+];
+
+// 1日の中で、いつ人が動くか（0時〜23時）
+const GO = [0, 0, 0, 0, .01, .03, .12, .3, .34, .12, .03, .01, .01, .01, .01, .01, 0, 0, 0, 0, 0, 0, 0, 0];
+const BACK = [.01, 0, 0, 0, 0, 0, 0, 0, 0, .01, .01, .01, .02, .02, .03, .06, .13, .23, .22, .12, .07, .04, .02, .01];
+const SHOP = [0, 0, 0, 0, 0, 0, .01, .02, .03, .06, .11, .11, .1, .1, .1, .1, .1, .06, .05, .03, .02, .01, .01, 0];
+const TRUCK = [.01, .01, .01, .02, .03, .05, .06, .07, .08, .1, .1, .09, .06, .09, .08, .07, .04, .02, .01, .01, 0, 0, 0, 0];
+const SAMPLES = 110;                   // 1時間に「代表」として動かす移動の数
+
+const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
+
+/** 重みつきのくじ引き箱 */
+class Bag {
+  constructor() { this.items = []; this.cum = []; this.total = 0; }
+  add(it, w) { if (w > 0) { this.total += w; this.items.push(it); this.cum.push(this.total); } }
+  pick() {
+    if (!this.items.length) return null;
+    const r = Math.random() * this.total;
+    let a = 0, b = this.cum.length - 1;
+    while (a < b) { const m = (a + b) >> 1; if (this.cum[m] <= r) a = m + 1; else b = m; }
+    return this.items[a];
+  }
+}
+
+export class City {
+  constructor(roads, lots) {
+    this.roads = roads; this.lots = lots;
+    this.name = 'あたらしい街';
+    this.money = START_MONEY; this.loan = 0;
+    this.tax = { home: 9, shop: 9, factory: 9 };
+    this.month = 0; this.hour = 7; this.frac = 0;
+    this.pop = 0; this.best = 0; this.goal = 1;
+    this.jobs = { shop: 0, factory: 0, outside: 0, total: 0, filled: 0 };
+    this.workers = 0; this.jobless = 0; this.sat = 60; this.late = 1;
+    this.want = { home: 0.5, shop: 0, factory: 0.2 };
+    this.report = null; this.last = null;
+    this.trips = { go: 0, back: 0, shop: 0, truck: 0 };
+    this.cool = {}; this.todo = 0;
+    this.onSay = () => {}; this.onTrip = () => {}; this.onGoal = () => {}; this.onBuild = () => {};
+    this.scan();
+  }
+
+  get rank() { return [...GOALS].reverse().find(g => this.best >= g.pop).rank; }
+  get loanMax() { return 5 * OKU + Math.floor(this.best / 100) * 100 * 20 * MAN; }
+  get date() { return { year: Math.floor((this.month + 3) / 12) + 1, month: ((this.month + 3) % 12) + 1, hour: this.hour }; }
+
+  borrow(v) { v = Math.min(v, this.loanMax - this.loan); if (v > 0) { this.loan += v; this.money += v; } return v; }
+  repay(v) { v = Math.min(v, this.loan, Math.max(0, this.money)); if (v > 0) { this.loan -= v; this.money -= v; } return v; }
+
+  /** 時間を進める。sec はゲームの中の秒数 */
+  advance(sec) {
+    this.frac += sec / HOUR_SEC;
+    // 代表の移動を、1時間の中で少しずつ動かす（一度にやると画面がカクつくため）
+    const want = Math.floor(clamp(this.frac, 0, 1) * this.quota);
+    while (this.done < want) { this.done++; this.sampleTrip(); }
+    while (this.frac >= 1) { this.frac -= 1; this.tick(); }
+  }
+
+  connected(l) { const e = this.roads.edges[l.e]; return !!e && this.roads.nodes[e.a].ok; }
+
+  /** 街全体の数を数え直す */
+  scan() {
+    let pop = 0, sc = 0, fc = 0, sat = 0, late = 0, lateN = 0;
+    const B = this.bags = { home: new Bag(), shop: new Bag(), factory: new Bag(), work: new Bag() };
+    this.empty = { 1: [], 2: [], 3: [] };
+    this.count = { 1: 0, 2: 0, 3: 0 };
+    for (const l of this.lots.list) {
+      if (!l.zone) continue;
+      const b = l.b;
+      if (!b) { if (this.connected(l)) this.empty[l.zone].push(l); continue; }
+      this.count[l.zone]++;
+      if (b.build < 1) continue;
+      const cap = KIND[l.zone][b.lv].cap, on = this.connected(l);
+      if (l.zone === 1) {
+        pop += b.occ; sat += b.sat * b.occ;
+        if (b.late > 0) { late += b.late * b.occ; lateN += b.occ; }
+        if (on) B.home.add(l, b.occ);
+      } else {
+        if (!on) continue;
+        if (l.zone === 2) { sc += cap; B.shop.add(l, cap); } else { fc += cap; B.factory.add(l, cap); }
+        B.work.add(l, cap);
+      }
+    }
+    pop = Math.round(pop);
+    this.pop = pop;
+    this.sat = pop ? sat / pop : 60;
+    this.late = lateN ? late / lateN : 1;
+    this.workers = Math.round(pop * 0.5);
+    const outside = Math.round(90 + pop * 0.1);
+    const total = sc + fc + outside;
+    this.jobs = { shop: sc, factory: fc, outside, total, fill: total ? Math.min(1, this.workers / total) : 0 };
+    this.jobless = this.workers ? Math.max(0, this.workers - total) / this.workers : 0;
+    // となり町で働く人の割合
+    this.outShare = this.workers ? clamp((this.workers - (sc + fc)) / this.workers, 0.04, 1) : 1;
+    this.outNodes = this.roads.nodes.filter(n => n.outside && n.edges.length);
+    this.localOut = this.outNodes.filter(n => n.ok);
+    if (pop > this.best) this.best = pop;
+    this.planTrips();
+  }
+
+  /** この1時間に、街の中で何台ぶんの移動があるか */
+  planTrips() {
+    const h = this.hour, car = 0.62; // 電車やバスがまだ無いので、車で動く人が多い
+    const w = Math.min(this.workers, this.jobs.total);
+    this.trips = {
+      go: w * GO[h] * car, back: w * BACK[h] * car,
+      shop: this.jobs.shop ? this.pop * 0.3 * SHOP[h] * car : 0,
+      truck: this.jobs.factory * 0.45 * TRUCK[h] + this.jobs.shop * 0.12 * TRUCK[h],
+    };
+    this.tripSum = this.trips.go + this.trips.back + this.trips.shop + this.trips.truck;
+    this.quota = Math.min(SAMPLES, Math.ceil(this.tripSum));
+    this.weight = this.quota ? this.tripSum / this.quota : 0;
+    this.done = 0;
+  }
+
+  near(bag, from) {
+    // 近い場所ほど選ばれやすい
+    let best = null, bw = -1;
+    for (let i = 0; i < 3; i++) {
+      const t = bag.pick();
+      if (!t) return null;
+      const w = Math.exp(-Math.hypot(t.x - from.x, t.z - from.z) / 600) * (0.3 + Math.random());
+      if (w > bw) { bw = w; best = t; }
+    }
+    return best;
+  }
+
+  sampleTrip() {
+    const T = this.trips, B = this.bags;
+    let r = Math.random() * this.tripSum, kind = 'truck';
+    for (const k of ['go', 'back', 'shop', 'truck']) { if (r < T[k]) { kind = k; break; } r -= T[k]; }
+    const out = () => (this.localOut.length ? this.localOut[Math.floor(Math.random() * this.localOut.length)] : null);
+    let from, to, home = null;
+    if (kind === 'truck') {
+      from = B.factory.pick() || out();
+      if (!from) return;
+      to = Math.random() < 0.55 && B.shop.total ? this.near(B.shop, from) : out();
+      if (from.outside && to && to.outside) return;
+    } else {
+      home = B.home.pick();
+      if (!home) return;
+      const place = kind === 'shop' ? this.near(B.shop, home)
+        : (Math.random() < this.outShare || !B.work.total ? out() : this.near(B.work, home));
+      if (kind === 'back') { from = place; to = home; } else { from = home; to = place; }
+    }
+    if (!from || !to || from === to) return;
+    const spot = p => (p.outside ? { node: p.id } : { e: p.e, s: p.s });
+    if ((!from.outside && !this.roads.edges[from.e]) || (!to.outside && !this.roads.edges[to.e])) return;
+    const route = this.roads.route(spot(from), spot(to));
+    if (!route) return;
+    for (const st of route.steps) this.roads.edges[st.e].acc[st.dir] += this.weight;
+    if (home && home.b && kind !== 'shop') {
+      const late = route.time / Math.max(route.free, 8);
+      home.b.late += (late - home.b.late) * 0.35;
+      home.b.min += (route.time / 60 - home.b.min) * (home.b.min ? 0.35 : 1);
+    }
+    this.onTrip(kind, from, to, route);
+  }
+
+  /** 1時間すすむ */
+  tick() {
+    for (const e of this.roads.liveEdges()) for (const d of [0, 1]) {
+      e.flow[d] = e.flow[d] * 0.55 + e.acc[d] * 0.45;
+      e.acc[d] = 0;
+    }
+    this.hour++;
+    let monthEnd = false;
+    if (this.hour >= 24) { this.hour = 0; monthEnd = true; }
+    this.demand();
+    this.live();
+    this.grow();
+    this.scan();
+    if (monthEnd) { this.month++; this.settle(); }
+    this.voices();
+    while (this.goal < GOALS.length && this.pop >= GOALS[this.goal].pop) { this.onGoal(GOALS[this.goal]); this.goal++; }
+  }
+
+  /** 「住みたい・お店を出したい・工場を建てたい」の強さ（-1〜1） */
+  demand() {
+    const J = this.jobs, W = this.workers;
+    const tax = (t, k) => (t > 9 ? -(t - 9) * k : (9 - t) * k * 0.5);
+    const spare = (J.total - W) / Math.max(80, W * 0.35);
+    this.want = {
+      home: clamp(0.12 + spare * 0.7 + (this.sat - 58) / 90 + tax(this.tax.home, 0.05), -1, 1),
+      shop: clamp((this.pop * 0.17 + 6 - J.shop) / (this.pop * 0.05 + 10) + tax(this.tax.shop, 0.07) - (this.pop > 200 && J.fill < 0.8 ? (0.8 - J.fill) * 3 : 0), -1, 1),
+      factory: clamp((this.pop * 0.25 + 26 - J.factory) / (this.pop * 0.07 + 20) + tax(this.tax.factory, 0.07) - (this.pop > 200 && J.fill < 0.8 ? (0.8 - J.fill) * 3 : 0), -1, 1),
+    };
+  }
+
+  /** それぞれの建物の気持ちと、住む人・働く人の出入り */
+  live() {
+    const shopLack = this.pop > 80 ? clamp(1 - this.jobs.shop / (this.pop * 0.13), 0, 1) : 0;
+    for (const l of this.lots.list) {
+      const b = l.b;
+      if (!b) continue;
+      if (b.build < 1) { b.build = Math.min(1, b.build + 0.12 / (1 + b.lv * 0.5)); if (b.build >= 1) this.lots.version++; continue; }
+      b.age++;
+      const cap = KIND[l.zone][b.lv].cap, on = this.connected(l);
+      const e = this.roads.edges[l.e];
+      if (l.zone === 1) {
+        b.why = {
+          tax: this.tax.home > 9 ? -(this.tax.home - 9) * 2.6 : (9 - this.tax.home) * 1.3,
+          jam: -clamp((b.late - 1.08) * 45, 0, 34),
+          job: -this.jobless * 70,
+          shop: -shopLack * 18,
+          noise: e && e.type === 1 && b.lv === 0 ? -5 : 0,
+        };
+        const w = b.why;
+        const goal = on ? clamp(74 + w.tax + w.jam + w.job + w.shop + w.noise, 0, 100) : 5;
+        b.sat += (goal - b.sat) * 0.12;
+        if (b.sat < 32) b.occ = Math.max(0, b.occ - Math.max(0.3, cap * 0.04));
+        else if (this.want.home < -0.25) b.occ = Math.max(0, b.occ - cap * 0.012);
+        else if (this.want.home > -0.05 && b.occ < cap) b.occ = Math.min(cap, b.occ + cap * 0.1 * (0.4 + Math.max(0, this.want.home)));
+      } else {
+        const t = l.zone === 2 ? this.tax.shop : this.tax.factory;
+        const goal = on ? clamp(76 - Math.max(0, t - 9) * 3 - Math.max(0, 0.75 - this.jobs.fill) * 60 - clamp((this.late - 1.3) * 18, 0, 20), 0, 100) : 5;
+        b.sat += (goal - b.sat) * 0.12;
+        b.occ = cap * (on ? this.jobs.fill : 0);
+        const w = l.zone === 2 ? this.want.shop : this.want.factory;
+        if (b.sat < 30 || (w < -0.75 && Math.random() < 0.01)) b.empty += 2;
+      }
+      if (b.occ < 0.5 || b.empty > 0) b.empty++; else b.empty = 0;
+      if (b.empty > 30) { l.b = null; this.lots.version++; } // だれもいなくなった建物はなくなる
+      else if (l.zone !== 1 && b.sat >= 30) b.empty = 0;
+    }
+  }
+
+  grow() {
+    const want = [0, this.want.home, this.want.shop, this.want.factory];
+    for (const z of [1, 2, 3]) {
+      const free = this.empty[z];
+      if (want[z] > 0.02 && free.length) {
+        let n = Math.floor(want[z] * (z === 1 ? 1.5 + this.count[1] * 0.01 : 0.6 + this.count[z] * 0.01) + Math.random());
+        while (n-- > 0 && free.length) {
+          const i = Math.floor(Math.random() * free.length), l = free[i];
+          free[i] = free[free.length - 1]; free.pop();
+          if (!l.alive || l.b || l.zone !== z) continue;
+          l.b = newBuilding(0);
+          this.lots.version++;
+          this.onBuild(l);
+        }
+      }
+      // 建てかえ：街が育つと大きな建物になる
+      if (want[z] > 0.12 && this.count[z]) {
+        const tries = Math.floor(want[z] * (0.6 + this.count[z] * 0.012) + Math.random());
+        for (let k = 0; k < tries; k++) {
+          const l = this.lots.list[Math.floor(Math.random() * this.lots.list.length)];
+          if (l.zone === z && l.b && this.canGrow(l) === true) {
+            l.b.lv++; l.b.build = 0.05; l.b.age = 0;
+            this.lots.version++;
+          }
+        }
+      }
+    }
+  }
+
+  /** 大きな建物に建てかえられるか。だめなら理由を返す */
+  canGrow(l) {
+    const b = l.b, z = l.zone;
+    if (b.build < 1) return '工事中';
+    if (b.lv + 1 >= KIND[z].length) return '一番大きい建物になっています';
+    const need = [250, 2000, 9000][b.lv], good = [52, 58, 62][b.lv];
+    if (this.pop < need) return `人口が${need.toLocaleString()}人になると、大きくなれます`;
+    if (b.sat < good) return '満足度が上がると、大きくなれます';
+    if (b.age < 20) return '建ったばかりです';
+    if (b.lv >= 1 && !this.roads.nearBig(l.x, l.z, 52)) return '「大通り」の近くだと、もっと大きくなれます';
+    return true;
+  }
+
+  roadKeep() {
+    let v = 0;
+    for (const e of this.roads.liveEdges()) if (!e.fixed) v += (e.len + e.water * (BRIDGE - 1)) * ROAD[e.type].keep;
+    return v;
+  }
+
+  /** 1か月分のお金の計算（見こみ） */
+  budget() {
+    const J = this.jobs;
+    const r = {
+      home: this.pop * 3000 * this.tax.home,
+      shop: J.shop * J.fill * 3600 * this.tax.shop,
+      factory: J.factory * J.fill * 4200 * this.tax.factory,
+      road: -this.roadKeep(),
+      service: -this.pop * 14000,
+    };
+    r.total = r.home + r.shop + r.factory + r.road + r.service;
+    return r;
+  }
+
+  settle() {
+    const r = this.budget();
+    this.money += r.total;
+    this.last = r;
+    if (this.money < 0) {
+      if (this.pop < 60 && this.loan >= this.loanMax) {
+        this.money = 1 * OKU;
+        this.say('国から1億円の助けが来ました。もう一度がんばろう！', null, 'good', 0);
+      } else this.say(`お金がマイナスです。税率を見直すか、お金を借りましょう`, null, 'bad', 0);
+    }
+  }
+
+  say(text, at, tone, cool = 30, key = text.slice(0, 8)) {
+    const now = this.month * 24 + this.hour, k = key;
+    if (cool && this.cool[k] > now) return;
+    this.cool[k] = now + cool;
+    this.onSay(text, at, tone);
+  }
+
+  /** 住民の声 */
+  voices() {
+    if (this.pop > 150 && (this.hour === 9 || this.hour === 19)) {
+      let worst = null, wl = 0.95;
+      for (const e of this.roads.liveEdges()) if (!e.fixed && e.len > 30) for (const d of [0, 1]) {
+        const v = this.roads.load(e, d);
+        if (v > wl) { wl = v; worst = e; }
+      }
+      if (worst) {
+        const p = worst.pts[Math.floor(worst.pts.length / 2)], q = worst.pts[Math.floor(worst.pts.length / 2) - 1] || p;
+        this.say(this.hour === 9 ? '道がこんでいて、会社に遅れそう！' : '帰り道がこんでいて、なかなか帰れない…', { x: (p.x + q.x) / 2, z: (p.z + q.z) / 2 }, 'bad', 82, 'jam');
+      }
+    }
+    if (this.hour === 12) {
+      if (this.jobless > 0.08) this.say('働く場所が足りないよ。お店や工場をふやして！', null, 'bad', 70);
+      else if (this.pop > 120 && this.jobs.shop < this.pop * 0.08) this.say('買い物をする場所がほしいな', null, 'bad', 70);
+      else if (this.tax.home > 14) this.say('住民税が高くて、くらしが大変…', null, 'bad', 70);
+      else if (this.pop > 300 && this.jobs.fill < 0.7) this.say('お店や工場で、働く人が足りません', null, 'bad', 90);
+      else if (this.pop > 300 && this.sat > 74) this.say('この街はくらしやすいね！', null, 'good', 140);
+    }
+  }
+
+  /** この土地がどうなっているかの説明 */
+  explain(l) {
+    if (!this.connected(l)) return 'となり町につながる道と、つながっていません';
+    if (!l.zone) return 'まだ何の場所か決まっていません';
+    if (!l.b) {
+      const w = [0, this.want.home, this.want.shop, this.want.factory][l.zone];
+      return w > 0.02 ? 'もうすぐ建物が建ちます' : `今は${ZONE_NAME[l.zone]}を建てたい人が少ないです`;
+    }
+    return '';
+  }
+}

@@ -1,0 +1,115 @@
+// 全体のまとめ役：街を用意して、毎コマ「計算 → 表示」をくり返す
+import { Roads } from './roads.js';
+import { Lots } from './buildings.js';
+import { City } from './sim.js';
+import { Traffic } from './traffic.js';
+import { View } from './render.js';
+import { UI } from './ui.js';
+import * as store from './save.js';
+
+const W = { slot: 0, playing: false, speed: 1, always: false, quality: 'auto', fps: 60 };
+W.view = new View(document.getElementById('view'));
+
+function fresh() {
+  W.roads = new Roads();
+  const R = W.roads;
+  // となり町からの道。東西に1本ずつある
+  const a = R.addNode(-1500, 0, true), b = R.addNode(-1000, 0), c = R.addNode(-620, 0);
+  R.addEdge(a, b, 0, 0, 0, { straight: true, fixed: true }); R.addEdge(b, c, 0, 0, 0, { straight: true });
+  const d = R.addNode(1500, 0, true), e = R.addNode(1000, 0), f = R.addNode(820, 0);
+  R.addEdge(d, e, 0, 0, 0, { straight: true, fixed: true }); R.addEdge(e, f, 0, 0, 0, { straight: true });
+  R.refresh();
+  W.lots = new Lots(R); W.lots.sync();
+  W.city = new City(R, W.lots);
+  W.traffic = new Traffic(R, W.lots);
+  W.city.onTrip = (k, p, q, r) => W.traffic.spawn(k, p, q, r);
+}
+fresh();
+const ui = W.ui = new UI(W);
+
+W.start = (slot, data, name) => {
+  fresh();
+  W.slot = slot;
+  if (data) store.unpack(W, data); else { W.city.name = name; Object.assign(W.view.want, { x: -640, z: 10, dist: 480, yaw: 0, tilt: 0 }); }
+  W.traffic.reset();
+  W.speed = 1; W.playing = true;
+  seen.road = seen.lot = seen.nature = -1; month = -1;
+  ui.begin();
+  store.save(W, slot);
+};
+W.stop = () => { if (W.playing) store.save(W, W.slot); W.playing = false; W.view.ride = null; ui.title(); };
+W.saveNow = () => (W.playing ? store.save(W, W.slot) : false);
+/** 道や土地を変えたあとに必ず呼ぶ */
+W.roadsChanged = () => { const lost = W.lots.sync(); W.traffic.roadsChanged(); W.city.scan(); return lost; };
+
+const seen = { road: -1, lot: -1, nature: -1, built: 0 };
+let month = -1, last = performance.now(), slowT = 0, lotT = 0, natureT = 0, heatT = 0, saveT = 0;
+const perf = { n: 0, t: 0, bad: 0, good: 0 };
+
+/** 重い時は自動で画面のこまかさ → 車の数 → 影 の順にへらす */
+function tune(dt) {
+  if (dt > 0.4) { perf.n = perf.t = 0; return; } // 画面が裏にかくれている時は数えない
+  perf.n++; perf.t += dt;
+  if (perf.t < 1.5) return;
+  W.fps = perf.n / perf.t; perf.n = perf.t = 0;
+  if (W.quality !== 'auto' || document.hidden) return;
+  const v = W.view, tr = W.traffic, top = Math.min(window.devicePixelRatio || 1, 1.6);
+  if (W.fps < 33) { perf.bad++; perf.good = 0; } else if (W.fps > 52) { perf.good++; perf.bad = 0; } else perf.bad = perf.good = 0;
+  if (perf.bad >= 2) {
+    perf.bad = 0;
+    if (v.ratio > 1) v.setRatio(Math.max(1, v.ratio - 0.3));
+    else if (tr.max > 180) { tr.max -= 100; tr.maxWalk = Math.max(30, tr.maxWalk - 40); }
+    else if (v.shadows) { v.shadows = false; seen.lot = seen.road = -1; } else if (v.ratio > 0.7) v.setRatio(v.ratio - 0.15);
+    perf.lock = 12;
+  } else if (perf.good >= 6 && !(perf.lock > 0 && perf.lock--)) {
+    perf.good = 0;
+    if (tr.max < 500) { tr.max += 60; tr.maxWalk = Math.min(160, tr.maxWalk + 20); } else if (v.ratio < top) v.setRatio(Math.min(top, v.ratio + 0.2));
+  }
+}
+W.setQuality = q => {
+  W.quality = q;
+  const v = W.view, t = W.traffic, top = Math.min(window.devicePixelRatio || 1, 2);
+  if (q === 'light') { v.setRatio(Math.min(1, top)); v.shadows = false; t.max = 180; t.maxWalk = 40; }
+  else if (q === 'pretty') { v.setRatio(top); v.shadows = true; t.max = 500; t.maxWalk = 160; }
+  else { v.setRatio(Math.min(top, 1.6)); v.shadows = true; t.max = 380; t.maxWalk = 120; }
+  seen.lot = seen.road = -1;
+};
+
+function frame(now) {
+  requestAnimationFrame(frame);
+  const real = (now - last) / 1000, dt = Math.min(real, 0.1);
+  last = now;
+  tune(real);
+  W.step(dt, now);
+  W.view.draw();
+}
+W.step = (dt, now = performance.now()) => {
+  const { view, city, traffic: tr, lots, roads } = W;
+  const go = W.playing && W.speed ? dt * W.speed : 0;
+  if (go) { city.advance(go); tr.update(go); }
+  slowT += dt;
+  if (slowT > 0.25) { slowT = 0; tr.tuneCars(); tr.tuneWalkers(city.pop, city.hour); ui.refresh(); }
+  if (seen.road !== roads.version) { seen.road = roads.version; view.setRoads(roads); seen.nature = -1; }
+  if (seen.lot !== lots.version && now - lotT > 90) {
+    seen.lot = lots.version; lotT = now; view.setLots(lots);
+    const built = city.count[1] + city.count[2] + city.count[3];
+    if (built !== seen.built || seen.nature < 0) { seen.built = built; seen.nature = 0; }
+  }
+  if (seen.nature <= 0 && now - natureT > 600) { seen.nature = 1; natureT = now; view.placeNature(roads, lots); }
+  if (view.heat && now - heatT > 1200) { heatT = now; view.setHeat(true); }
+  if (month !== city.month) { month = city.month; view.season(month); }
+  saveT += dt;
+  if (W.playing && saveT > 25) { saveT = 0; W.saveNow(); }
+  view.setTime(city.hour + city.frac, W.always || !W.playing);
+  if (!W.playing) view.want.yaw += dt * 0.03;
+  ui.frame(dt);
+  view.move(dt);
+  view.setMovers(tr, view.ride && view.ride.inside ? view.ride.car.id : 0);
+  view.setLights(tr);
+};
+addEventListener('resize', () => W.view.resize());
+document.addEventListener('visibilitychange', () => { if (document.hidden) W.saveNow(); last = performance.now(); });
+addEventListener('pagehide', () => W.saveNow());
+window.MACHI = W; // 動作確認用
+ui.title();
+requestAnimationFrame(frame);

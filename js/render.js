@@ -1,0 +1,647 @@
+// 3D表示。同じ形はまとめて1回で描く（InstancedMesh）ので、街が大きくなっても軽い
+import * as THREE from '../lib/three.module.js';
+import { heightGrid, heightAt, fbm, isFlat, isWater, HALF, WATER_Y } from './terrain.js';
+import { ROAD, pointAt } from './roads.js';
+import { LOT_W, LOT_D } from './buildings.js';
+
+const Y = { field: 0.05, pad: 0.09, walk: 0.13, road: 0.17, mark: 0.21, shade: 0.27, heat: 0.3, plan: 0.5 };
+const C = h => new THREE.Color(h);
+const lerp = (a, b, t) => a + (b - a) * t;
+const smooth = (a, b, v) => { const t = Math.max(0, Math.min(1, (v - a) / (b - a))); return t * t * (3 - 2 * t); };
+const rnd = s => { const v = Math.sin(s * 127.1 + 11.7) * 43758.5453; return v - Math.floor(v); };
+
+// ---------- 形をためて1つのメッシュにする入れ物 ----------
+class Geo {
+  constructor() { this.p = []; this.n = []; this.c = []; }
+  tri(a, b, c, col, n) {
+    if (!n) {
+      const u = [b[0] - a[0], b[1] - a[1], b[2] - a[2]], v = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
+      n = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
+      const l = Math.hypot(...n) || 1; n = n.map(k => k / l);
+    }
+    for (const q of [a, b, c]) { this.p.push(q[0], q[1], q[2]); this.n.push(n[0], n[1], n[2]); this.c.push(col.r, col.g, col.b); }
+  }
+  quad(a, b, c, d, col, n) { this.tri(a, b, c, col, n); this.tri(a, c, d, col, n); }
+  /** 上を向いた四角。並び順がどちらでも表になる */
+  flat(a, b, c, d, y, col) {
+    const cr = (b.x - a.x) * (c.z - a.z) - (b.z - a.z) * (c.x - a.x);
+    const P = [a, b, c, d].map(q => [q.x, y, q.z]), up = [0, 1, 0];
+    if (cr > 0) this.quad(P[3], P[2], P[1], P[0], col, up); else this.quad(P[0], P[1], P[2], P[3], col, up);
+  }
+  box(x, y, z, w, h, d, col) {
+    const a = x - w / 2, b = x + w / 2, e = z - d / 2, f = z + d / 2, t = y + h;
+    this.quad([a, y, f], [b, y, f], [b, t, f], [a, t, f], col); this.quad([b, y, e], [a, y, e], [a, t, e], [b, t, e], col);
+    this.quad([b, y, f], [b, y, e], [b, t, e], [b, t, f], col); this.quad([a, y, e], [a, y, f], [a, t, f], [a, t, e], col);
+    this.quad([a, t, f], [b, t, f], [b, t, e], [a, t, e], col);
+  }
+  build() {
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(this.p, 3));
+    g.setAttribute('normal', new THREE.Float32BufferAttribute(this.n, 3));
+    g.setAttribute('color', new THREE.Float32BufferAttribute(this.c, 3));
+    return g;
+  }
+}
+
+/** 同じ形をたくさん並べる入れ物。足りなくなったら自動で大きくなる */
+class Batch {
+  constructor(view, geo, mat, { shade = false, style = false, cap = 256 } = {}) {
+    Object.assign(this, { view, geo, mat, shade, style, cap: 0, n: 0, mesh: null, shadow: null });
+    this.grow(cap);
+  }
+  grow(cap) {
+    const old = this.mesh, oldS = this.shadow;
+    const m = this.mesh = new THREE.InstancedMesh(this.geo.clone(), this.mat, cap);
+    m.frustumCulled = false;
+    m.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(cap * 3).fill(1), 3);
+    if (this.style) m.geometry.setAttribute('aStyle', new THREE.InstancedBufferAttribute(new Float32Array(cap * 2), 2));
+    if (old) {
+      m.instanceMatrix.array.set(old.instanceMatrix.array); m.instanceColor.array.set(old.instanceColor.array);
+      if (this.style) m.geometry.attributes.aStyle.array.set(old.geometry.attributes.aStyle.array);
+      this.view.scene.remove(old); old.geometry.dispose(); old.dispose();
+    }
+    this.view.scene.add(m);
+    if (this.shade) {
+      const s = this.shadow = new THREE.InstancedMesh(m.geometry, this.view.shadeMat, cap);
+      s.instanceMatrix = m.instanceMatrix; s.frustumCulled = false; s.renderOrder = 5;
+      if (oldS) this.view.scene.remove(oldS);
+      this.view.scene.add(s);
+    }
+    this.cap = cap;
+  }
+  begin() { this.n = 0; }
+  /** x,y,z=場所 / w,h,d=大きさ / (dx,dz)=正面の向き */
+  add(x, y, z, w, h, d, dx, dz, r, g, b, style = 0, seed = 0) {
+    if (this.n >= this.cap) this.grow(this.cap * 2);
+    const i = this.n++, a = this.mesh.instanceMatrix.array, o = i * 16;
+    a[o] = dz * w; a[o + 1] = 0; a[o + 2] = -dx * w; a[o + 3] = 0;
+    a[o + 4] = 0; a[o + 5] = h; a[o + 6] = 0; a[o + 7] = 0;
+    a[o + 8] = dx * d; a[o + 9] = 0; a[o + 10] = dz * d; a[o + 11] = 0;
+    a[o + 12] = x; a[o + 13] = y; a[o + 14] = z; a[o + 15] = 1;
+    const c = this.mesh.instanceColor.array, p = i * 3;
+    c[p] = r; c[p + 1] = g; c[p + 2] = b;
+    if (this.style) { const s = this.mesh.geometry.attributes.aStyle.array; s[i * 2] = style; s[i * 2 + 1] = seed; }
+  }
+  end() {
+    const m = this.mesh;
+    m.count = this.n; m.visible = this.n > 0;
+    m.instanceMatrix.needsUpdate = true; m.instanceColor.needsUpdate = true;
+    if (this.style) m.geometry.attributes.aStyle.needsUpdate = true;
+    if (this.shadow) { this.shadow.count = this.n; this.shadow.visible = m.visible && this.view.shadows; }
+  }
+}
+
+// ---------- 建物のかべに、窓・ベランダ・看板をその場で描く ----------
+function wallMaterial(night) {
+  const m = new THREE.MeshLambertMaterial();
+  m.onBeforeCompile = s => {
+    s.uniforms.uNight = night;
+    s.vertexShader = s.vertexShader.replace('#include <common>', `#include <common>
+      attribute vec2 aStyle; varying vec2 vStyle; varying vec3 vL, vS, vN0;`)
+      .replace('#include <begin_vertex>', `#include <begin_vertex>
+      vStyle = aStyle; vN0 = normal;
+      vS = vec3(length(instanceMatrix[0].xyz), length(instanceMatrix[1].xyz), length(instanceMatrix[2].xyz));
+      vL = position * vS;`);
+    s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>
+      uniform float uNight; varying vec2 vStyle; varying vec3 vL, vS, vN0;
+      float h21(vec2 p){ p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
+      float box2(vec2 f, vec2 a, vec2 b, vec2 w){ vec2 r = smoothstep(a - w, a + w, f) * (1. - smoothstep(b - w, b + w, f)); return r.x * r.y; }`)
+      .replace('#include <color_fragment>', `#include <color_fragment>
+      vec3 glow = vec3(0.);
+      int st = int(vStyle.x + .5);
+      bool side = abs(vN0.x) > .5;
+      if (abs(vN0.y) < .5 && st > 0) {
+        float W = side ? vS.z : vS.x, u = (side ? vL.z : vL.x) + W * .5, y = vL.y;
+        vec2 cs = st == 3 ? vec2(2.2, 3.4) : st == 4 ? vec2(4., 4.5) : vec2(2.9, 3.0);
+        vec2 cells = vec2(max(1., floor(W / cs.x)), max(1., floor(vS.y / cs.y + .3)));
+        vec2 q = vec2(u / W * cells.x, y / vS.y * cells.y), id = floor(q), f = q - id, w = fwidth(q);
+        float far = smoothstep(.25, .9, max(w.x, w.y));
+        vec2 a = st == 3 ? vec2(.07, .2) : st == 4 ? vec2(.2, .55) : vec2(.24, .3);
+        vec2 b = st == 3 ? vec2(.93, .92) : st == 4 ? vec2(.8, .82) : vec2(.76, .82);
+        float win = box2(f, a, b, w * .7), avg = (b.x - a.x) * (b.y - a.y);
+        win = mix(win, avg, far);
+        float r = h21(id + vStyle.y + (side ? 17. : 0.) + (vN0.x + vN0.z) * 3.);
+        vec3 glass = st == 3 ? vec3(.10, .2, .28) : vec3(.12, .17, .22);
+        glass *= .75 + .6 * r;
+        // ベランダ（マンションの正面）
+        if (st == 2 && !side) {
+          float rail = mix(1. - smoothstep(.34, .34 + w.y, f.y), .34, far);
+          float gapv = mix(smoothstep(0.03, 0.03 + w.x, f.x), 1., far);
+          diffuseColor.rgb = mix(diffuseColor.rgb * .72, min(diffuseColor.rgb * 1.12, vec3(1.)), rail * gapv);
+          win *= 1. - rail;
+        }
+        if (st == 4) diffuseColor.rgb *= .93 + .07 * mix(step(.5, fract(u * 1.4)), .5, smoothstep(.2, .8, fwidth(u * 1.4)));
+        // お店：1階は大きなガラス、その上に色つきの看板
+        if (st == 5) {
+          float ground = 1. - step(2.7, y), sign = step(2.7, y) * (1. - step(3.7, y));
+          vec3 sc = .5 + .5 * cos(6.2831 * (vStyle.y * .137 + vec3(0., .33, .67)));
+          if (vN0.z > .5) {
+            win = mix(win * step(3.7, y), .92 * step(.3, y), ground);
+            diffuseColor.rgb = mix(diffuseColor.rgb, sc * .8 + .08, sign);
+            glow += sign * uNight * sc * .7 + ground * uNight * vec3(1., .93, .78) * .75;
+          }
+          win *= 1. - sign;
+        }
+        diffuseColor.rgb = mix(diffuseColor.rgb, glass, win);
+        float lit = step(st == 3 ? .5 : .42, r);
+        lit = mix(lit, .5, far);
+        if (st != 4) glow += win * lit * uNight * mix(vec3(1., .78, .45), vec3(.95, .95, .85), step(.75, r)) * .85;
+      }`)
+      .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n totalEmissiveRadiance += glow;');
+  };
+  return m;
+}
+
+export class View {
+  constructor(canvas) {
+    const r = this.gl = new THREE.WebGLRenderer({ canvas, antialias: true, stencil: true, powerPreference: 'high-performance' });
+    this.ratio = Math.min(window.devicePixelRatio || 1, 1.6);
+    r.setPixelRatio(this.ratio);
+    this.scene = new THREE.Scene();
+    this.scene.fog = new THREE.Fog(0xcfe3ee, 1300, 3300);
+    this.scene.background = C(0xcfe3ee);
+    this.camera = new THREE.PerspectiveCamera(42, 1, 1, 7000);
+    this.cam = { x: 120, z: -60, dist: 420, yaw: 0.4, tilt: -0.42 };
+    this.want = { ...this.cam };
+    this.ride = null; this.shadows = true; this.night = { value: 0 }; this.zoneMode = false; this.heat = false;
+    this.sun = new THREE.DirectionalLight(0xfff3dd, 2.4); this.sun.position.set(-0.55, 1, 0.5);
+    this.sky = new THREE.HemisphereLight(0xdcecf7, 0x8d8f78, 1.5);
+    this.scene.add(this.sun, this.sky);
+    this.makeShade();
+    this.wall = wallMaterial(this.night);
+    this.plain = new THREE.MeshLambertMaterial();
+    this.vert = new THREE.MeshLambertMaterial({ vertexColors: true });
+    this.makeTerrain(); this.makeBatches(); this.makeFields(); this.hillTrees();
+    this.roadMesh = null; this.heatMesh = null; this.planMesh = null; this.lights = [];
+    this.season(0);
+    this.resize();
+  }
+
+  resize() {
+    const w = window.innerWidth, h = window.innerHeight;
+    this.gl.setSize(w, h, false);
+    this.camera.aspect = w / h; this.camera.updateProjectionMatrix();
+  }
+  setRatio(v) { this.ratio = v; this.gl.setPixelRatio(v); this.resize(); }
+
+  /** 平らな地面に落ちる影。形を太陽の向きにつぶして描くだけなので、とても軽い */
+  makeShade() {
+    const m = this.shadeMat = new THREE.MeshBasicMaterial({ color: 0x1a2a3c, transparent: true, opacity: 0.26, depthWrite: false, side: THREE.DoubleSide });
+    m.stencilWrite = true; m.stencilRef = 1; m.stencilFunc = THREE.NotEqualStencilFunc; m.stencilZPass = THREE.ReplaceStencilOp;
+    m.onBeforeCompile = s => {
+      s.vertexShader = s.vertexShader.replace('#include <project_vertex>', `
+        vec4 wp = modelMatrix * instanceMatrix * vec4(transformed, 1.);
+        wp.xz += vec2(.55, -.5) * max(wp.y, 0.); wp.y = ${Y.shade.toFixed(2)};
+        vec4 mvPosition = viewMatrix * wp; gl_Position = projectionMatrix * mvPosition;`);
+    };
+  }
+
+  // ---------- 地形 ----------
+  makeTerrain() {
+    const { heights, n, cell, half } = heightGrid();
+    const g = new THREE.BufferGeometry(), N1 = n + 1;
+    const pos = new Float32Array(N1 * N1 * 3), col = new Float32Array(N1 * N1 * 3), idx = [], K = 5, part = Array.from({ length: K * K }, () => []);
+    const grass = C(0x8fae62), grass2 = C(0x7b9f58), forest = C(0x4c7247), forest2 = C(0x3d6241), rock = C(0x8d8676), sand = C(0xd9cba0), bed = C(0x6d8a80), c = new THREE.Color();
+    for (let j = 0; j < N1; j++) for (let i = 0; i < N1; i++) {
+      const k = j * N1 + i, x = i * cell - half, z = j * cell - half, h = heights[k];
+      pos.set([x, h, z], k * 3);
+      const f = fbm(x / 70 + 20, z / 70);
+      if (h < -0.6) c.copy(sand).lerp(bed, smooth(-0.6, -4, h));
+      else if (h < 1.2) c.copy(grass).lerp(grass2, smooth(0.35, 0.65, f));
+      else c.copy(grass2).lerp(f > 0.5 ? forest : forest2, smooth(1, 14, h)).lerp(rock, smooth(190, 270, h));
+      col.set([c.r, c.g, c.b], k * 3);
+      if (i < n && j < n) { const t = [k, k + N1, k + 1, k + 1, k + N1, k + N1 + 1]; idx.push(...t); part[Math.floor(j / n * K) * K + Math.floor(i / n * K)].push(...t); }
+    }
+    g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+    g.setIndex(idx); g.computeVertexNormals();
+    // 25枚に分けて、画面の外の地形は描かない
+    for (const ix of part) {
+      const p = new THREE.BufferGeometry(), box = new THREE.Box3(), v = new THREE.Vector3();
+      for (const k in g.attributes) p.setAttribute(k, g.attributes[k]);
+      p.setIndex(ix); for (const k of ix) box.expandByPoint(v.fromBufferAttribute(g.attributes.position, k));
+      p.boundingBox = box; p.boundingSphere = box.getBoundingSphere(new THREE.Sphere());
+      this.scene.add(new THREE.Mesh(p, this.vert));
+    }
+    const water = new THREE.Mesh(new THREE.PlaneGeometry(9000, 9000), this.waterMat = new THREE.MeshLambertMaterial({ color: 0x4f93ad }));
+    water.rotation.x = -Math.PI / 2; water.position.y = WATER_Y;
+    this.scene.add(water);
+    // 遠くに見える高い山
+    const m = new Geo(), snow = C(0xf4f7f8), blue = C(0x7f9bb0), R = 28;
+    const ring = (r, y, w) => Array.from({ length: R }, (_, i) => { const a = i / R * Math.PI * 2; return [Math.cos(a) * r, y + (i % 2 ? w : -w), Math.sin(a) * r]; });
+    const A = ring(1500, -10, 0), B = ring(430, 500, 45), D = ring(90, 780, 8);
+    for (let i = 0; i < R; i++) {
+      const j = (i + 1) % R;
+      m.quad(A[j], A[i], B[i], B[j], blue); m.quad(B[j], B[i], D[i], D[j], snow); m.tri(D[j], D[i], [0, 770, 0], snow);
+    }
+    const fuji = new THREE.Mesh(m.build(), new THREE.MeshLambertMaterial({ vertexColors: true, fog: false }));
+    fuji.position.set(-900, 0, -4300); this.fuji = fuji;
+    this.scene.add(fuji);
+  }
+
+  makeBatches() {
+    const G = new Geo(), W = C(0xffffff), e = 0.5, bx = new Geo(); bx.box(0, 0, 0, 1, 1, 1, W);
+    const box = bx.build(); // 底の面がない箱（見えないので省く）
+    // 切妻屋根（三角の屋根）
+    G.quad([-e, 0, e], [e, 0, e], [e, 1, 0], [-e, 1, 0], W); G.quad([e, 0, -e], [-e, 0, -e], [-e, 1, 0], [e, 1, 0], W);
+    G.tri([e, 0, e], [e, 0, -e], [e, 1, 0], W); G.tri([-e, 0, -e], [-e, 0, e], [-e, 1, 0], W);
+    const gable = G.build();
+    const flat = new THREE.PlaneGeometry(1, 1); flat.rotateX(-Math.PI / 2);
+    // 木
+    const leaf = new THREE.IcosahedronGeometry(0.5, 0); leaf.translate(0, 0.62, 0);
+    const cone = new THREE.ConeGeometry(0.42, 0.85, 6); cone.translate(0, 0.55, 0);
+    const trunk = new THREE.CylinderGeometry(0.06, 0.08, 0.3, 4, 1, true); trunk.translate(0, 0.15, 0);
+    const tube = new THREE.CylinderGeometry(0.42, 0.5, 1, 8, 1); tube.translate(0, 0.5, 0);
+    // 車（正面＝＋z、長さ1の箱に合わせる）
+    const car = new Geo(), dark = C(0x20262c), glass = C(0x33424e), lamp = C(0xfff2c4), red = C(0xc22a22);
+    car.box(0, 0.2, 0, 1, 0.45, 1, W);
+    car.quad([-.44, .65, .22], [.44, .65, .22], [.38, 1, .08], [-.38, 1, .08], glass); car.quad([.44, .65, -.42], [-.44, .65, -.42], [-.38, 1, -.3], [.38, 1, -.3], glass);
+    car.quad([.44, .65, .22], [.44, .65, -.42], [.38, 1, -.3], [.38, 1, .08], glass); car.quad([-.44, .65, -.42], [-.44, .65, .22], [-.38, 1, .08], [-.38, 1, -.3], glass);
+    car.quad([-.38, 1, .08], [.38, 1, .08], [.38, 1, -.3], [-.38, 1, -.3], W);
+    for (const x of [-.32, .32]) { car.box(x, .38, .5, .22, .14, .02, lamp); car.box(x, .38, -.5, .22, .14, .02, red); for (const z of [-.3, .3]) car.box(x * 1.45, 0, z, .12, .3, .17, dark); }
+    const truck = new Geo();
+    truck.box(0, 0.22, -.14, 1, 0.78, .7, W); truck.box(0, 0.18, .36, .94, .56, .26, C(0xe9e9e4));
+    truck.quad([-.42, .5, .495], [.42, .5, .495], [.42, .72, .495], [-.42, .72, .495], glass); truck.box(0, .12, 0, .8, .1, .98, dark);
+    for (const x of [-.45, .45]) for (const z of [-.32, .33]) truck.box(x, 0, z, .12, .22, .13, dark);
+    for (const x of [-.34, .34]) { truck.box(x, .24, .5, .18, .07, .02, lamp); truck.box(x, .24, -.5, .18, .07, .02, red); }
+    const man = new Geo();
+    man.box(0, 0, 0, .3, .8, .22, C(0x39424d)); man.box(0, .8, 0, .46, .62, .28, W); man.box(0, 1.45, 0, .26, .28, .26, C(0xe5bd9a)); man.box(0, 1.62, -.03, .3, .16, .3, C(0x2a2422));
+    const pole = new Geo(), wood = C(0x8d8a84);
+    pole.box(0, 0, 0, .3, 9.5, .3, wood); pole.box(0, 8.6, 0, 2.4, .16, .16, wood); pole.box(0, 7.8, 0, 1.8, .14, .14, wood); pole.box(.42, 6.4, 0, .6, 1, .6, C(0xa9adb0));
+
+    const V = this.vert, P = this.plain;
+    this.b = {
+      wall: new Batch(this, box, this.wall, { shade: true, style: true, cap: 1024 }),
+      gable: new Batch(this, gable, P, { shade: true, cap: 1024 }),
+      tube: new Batch(this, tube, P, { shade: true, cap: 64 }),
+      pad: new Batch(this, flat, P, { cap: 1024 }),
+      zone: new Batch(this, flat, new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.62, depthWrite: false }), { cap: 1024 }),
+      field: new Batch(this, flat, this.fieldMat = new THREE.MeshLambertMaterial(), { cap: 256 }),
+      leaf: new Batch(this, leaf, P, { shade: true, cap: 1024 }),
+      sakura: new Batch(this, leaf, this.sakuraMat = new THREE.MeshLambertMaterial(), { shade: true, cap: 256 }),
+      hill: new Batch(this, leaf, P, { cap: 1024 }),
+      cone: new Batch(this, cone, P, { cap: 2048 }),
+      trunk: new Batch(this, trunk, new THREE.MeshLambertMaterial({ color: 0x6b5442 }), { cap: 2048 }),
+      pole: new Batch(this, pole.build(), V, { shade: true, cap: 256 }),
+      lampPost: new Batch(this, box, P, { cap: 256 }),
+      lamp: new Batch(this, box, new THREE.MeshBasicMaterial(), { cap: 256 }),
+      car: new Batch(this, car.build(), V, { shade: true, cap: 512 }),
+      truck: new Batch(this, truck.build(), V, { shade: true, cap: 128 }),
+      man: new Batch(this, man.build(), V, { shade: true, cap: 128 }),
+    };
+  }
+
+  // ---------- 田んぼと木 ----------
+  makeFields() {
+    this.fields = []; this.trees = [];
+    for (let x = -960; x <= 960; x += 44) for (let z = -480; z <= 640; z += 34) {
+      if (fbm(x / 330 + 3, z / 330 + 8) < 0.5 || Math.abs(z) < 30) continue;
+      let ok = true;
+      for (const a of [-20, 0, 20]) for (const b of [-16, 16]) if (!isFlat(x + a, z + b)) ok = false;
+      if (ok) this.fields.push({ x, z, tone: 0.86 + rnd(x * 3 + z) * 0.2 });
+    }
+    for (let i = 0; i < 9000 && this.trees.length < 3000; i++) {
+      const x = (rnd(i) - 0.5) * 3000, z = (rnd(i + 0.37) - 0.5) * 3000, h = heightAt(x, z);
+      if (h < -0.4) continue;
+      const hill = h > 2;
+      if (!hill && (rnd(i + 0.71) > 0.2 || fbm(x / 90, z / 90) < 0.48)) continue;
+      if (h > 210) continue;
+      if (!hill && this.fields.some(f => Math.abs(f.x - x) < 24 && Math.abs(f.z - z) < 19)) continue;
+      this.trees.push({ x, z, y: h - 0.2, hill, kind: hill && rnd(i + 0.2) < 0.7 ? 'cone' : !hill && rnd(i + 0.5) < 0.35 ? 'sakura' : 'leaf', size: (hill ? 9 : 6) + rnd(i + 0.9) * 5, tone: 0.8 + rnd(i + 0.6) * 0.35 });
+    }
+    // 川ぞいの桜なみ木
+    for (let z = -440; z < 620; z += 26) for (const sd of [-1, 1]) {
+      let x = null;
+      for (let d = 20; d < 90; d += 3) { const X = 210 + 95 * Math.sin(z / 300) + 40 * Math.sin(z / 130 + 1) + d * sd; if (isFlat(X, z) && heightAt(X, z) > -0.1) { x = X + 5 * sd; break; } }
+      if (x !== null) this.trees.push({ x, z, y: 0, hill: false, kind: 'sakura', size: 7 + rnd(z + sd) * 2.5, tone: 0.94 + rnd(z) * 0.12 });
+    }
+  }
+  /** 山の木は変わらないので、最初に1回だけならべる */
+  hillTrees() {
+    const B = this.b; B.hill.begin(); B.cone.begin();
+    for (const t of this.trees) if (t.hill) {
+      const s = t.size, k = t.tone, c = t.kind === 'cone', a = rnd(t.x), q = c ? [0.075 * k, 0.17 * k, 0.085 * k] : [0.15 * k, 0.29 * k, 0.09 * k];
+      B[c ? 'cone' : 'hill'].add(t.x, t.y, t.z, s * (c ? 0.8 : 0.95), s, s * (c ? 0.8 : 0.95), a, Math.sqrt(1 - a * a), ...q);
+    }
+    B.hill.end(); B.cone.end();
+    this.trees = this.trees.filter(t => !t.hill);
+  }
+  /** 道や建物のある場所の田んぼと木は消す。道との重なりは、道が変わった時だけ調べ直す */
+  placeNature(roads, lots) {
+    const B = this.b;
+    for (const k of ['field', 'leaf', 'sakura', 'trunk']) B[k].begin();
+    if (this._natV !== roads.version || this._natR !== roads) {
+      this._natV = roads.version; this._natR = roads;
+      for (const f of this.fields) f.cut = !!roads.nearestEdge(f.x, f.z, 24);
+      for (const t of this.trees) t.cut = !!roads.nearestEdge(t.x, t.z, 13);
+    }
+    const used = (x, z, r) => { for (const l of lots.near(x, z, r + 12)) if (l.b && Math.hypot(l.x - x, l.z - z) < r + 11) return true; return false; };
+    for (const f of this.fields) {
+      let hit = f.cut;
+      if (!hit) for (const l of lots.near(f.x, f.z, 32)) if (l.b || l.zone) { hit = true; break; }
+      if (!hit) B.field.add(f.x, Y.field, f.z, 41, 1, 31, 0, 1, f.tone, f.tone, f.tone);
+    }
+    for (const t of this.trees) {
+      if (t.cut || used(t.x, t.z, 4)) continue;
+      const s = t.size, k = t.tone;
+      const [r, g, b] = t.kind === 'leaf' ? [0.15 * k, 0.29 * k, 0.09 * k] : [k, k, k];
+      B[t.kind].add(t.x, t.y, t.z, s * 0.95, s, s * 0.95, rnd(t.x), Math.sqrt(1 - rnd(t.x) ** 2), r, g, b);
+      B.trunk.add(t.x, t.y, t.z, s, s, s, 0, 1, 1, 1, 1);
+    }
+    for (const k of ['field', 'leaf', 'sakura', 'trunk']) B[k].end();
+  }
+
+  /** 季節の色（month 0=4月） */
+  season(month) {
+    const m = ((month + 3) % 12) + 1;
+    const field = { 1: 0xb5a67c, 2: 0xb5a67c, 3: 0xa89a70, 4: 0x9c9468, 5: 0x8fb0ae, 6: 0x86b478, 7: 0x6faa4e, 8: 0x7fb04c, 9: 0xd1b64a, 10: 0xd8b24c, 11: 0xb9a26a, 12: 0xb5a67c }[m];
+    const tree = { 1: 0x8b7a68, 2: 0x8b7a68, 3: 0xd9a9a6, 4: 0xf6c3cf, 5: 0x8dbb62, 6: 0x6fa64f, 7: 0x5f9847, 8: 0x5f9847, 9: 0x7c9a48, 10: 0xb98a3d, 11: 0xc4622f, 12: 0x94705a }[m];
+    this.fieldMat.color.set(field); this.sakuraMat.color.set(tree);
+  }
+
+  // ---------- 道路 ----------
+  setRoads(roads) {
+    const G = new Geo(), asphalt = C(0x565b61), asphalt2 = C(0x4b5057), walk = C(0xb7b4aa), white = C(0xeeeeea), yellow = C(0xe0b03a), conc = C(0x9ea3a4), curb = C(0x8f8d86);
+    const at = (e, s) => { const p = pointAt(e, s); return { x: p.x, z: p.z, nx: p.dz, nz: -p.dx }; };
+    const off = (p, o) => ({ x: p.x + p.nx * o, z: p.z + p.nz * o });
+    // 曲線にそって細長い帯をはる
+    const strip = (e, s0, s1, o0, o1, y, col) => {
+      const st = [s0]; for (const c of e.cum) if (c > s0 + 0.3 && c < s1 - 0.3) st.push(c); st.push(s1);
+      let a = at(e, s0);
+      for (let i = 1; i < st.length; i++) { const b = at(e, st[i]); G.flat(off(a, o0), off(b, o0), off(b, o1), off(a, o1), y, col); a = b; }
+    };
+    this.b.pole.begin(); this.b.lampPost.begin(); this.lights = [];
+    for (const e of roads.liveEdges()) {
+      const R = ROAD[e.type], a = e.trimA, b = e.len - e.trimB, col = e.type ? asphalt2 : asphalt;
+      strip(e, a, b, -R.hw, R.hw, Y.walk, walk);
+      strip(e, a, b, -R.cw - 0.22, R.cw + 0.22, Y.road - 0.015, curb);
+      strip(e, a, b, -R.cw, R.cw, Y.road, col);
+      const nA = roads.nodes[e.a].edges.length > 2, nB = roads.nodes[e.b].edges.length > 2;
+      const s0 = a + (nA ? 5.2 : 0), s1 = b - (nB ? 5.2 : 0);
+      if (s1 > s0) {
+        if (e.type) {
+          strip(e, s0, s1, -0.32, -0.14, Y.mark, yellow); strip(e, s0, s1, 0.14, 0.32, Y.mark, yellow);
+          for (let s = s0 + 2; s + 4 < s1; s += 10) for (const o of [-3.5, 3.5]) strip(e, s, s + 4, o - 0.08, o + 0.08, Y.mark, white);
+        } else for (let s = s0 + 1; s + 3 < s1; s += 7) strip(e, s, s + 3, -0.08, 0.08, Y.mark, white);
+        for (const o of [-R.cw + 0.3, R.cw - 0.3]) strip(e, s0, s1, o - 0.06, o + 0.06, Y.mark, white);
+      }
+      // 横断歩道と停止線（左側通行）
+      for (const [on, base, dir] of [[nA, a, 1], [nB, b, -1]]) if (on && b - a > 14) {
+        for (let o = -R.cw + 0.5; o < R.cw - 0.3; o += 1) strip(e, Math.min(base + dir * 0.4, base + dir * 3.2), Math.max(base + dir * 0.4, base + dir * 3.2), o, o + 0.5, Y.mark, white);
+        const lo = dir > 0 ? -R.cw + 0.3 : 0.2, hi = dir > 0 ? -0.2 : R.cw - 0.3, p = base + dir * 4.4;
+        strip(e, p - 0.22, p + 0.22, lo, hi, Y.mark, white);
+      }
+      // 橋：横の板・手すり・柱
+      if (e.water) {
+        for (let s = 0; s < e.len; s += 6) {
+          const t = Math.min(e.len, s + 6), p = at(e, s), q = at(e, t), mid = at(e, (s + t) / 2);
+          if (heightAt(mid.x, mid.z) > -0.15) continue;
+          for (const sd of [-1, 1]) {
+            const u = off(p, sd * R.hw), v = off(q, sd * R.hw), u2 = off(p, sd * (R.hw - 0.3)), v2 = off(q, sd * (R.hw - 0.3));
+            G.quad([u.x, -1, u.z], [v.x, -1, v.z], [v.x, 1.1, v.z], [u.x, 1.1, u.z], conc); G.quad([v.x, -1, v.z], [u.x, -1, u.z], [u.x, 1.1, u.z], [v.x, 1.1, v.z], conc);
+            G.quad([v2.x, 0, v2.z], [u2.x, 0, u2.z], [u2.x, 1.1, u2.z], [v2.x, 1.1, v2.z], conc); G.quad([u2.x, 0, u2.z], [v2.x, 0, v2.z], [v2.x, 1.1, v2.z], [u2.x, 1.1, u2.z], conc);
+            G.flat(u, v, v2, u2, 1.1, conc);
+          }
+          if (Math.floor(s / 6) % 4 === 1) G.box(mid.x, -9, mid.z, R.hw * 0.7, 8.5, 2, conc);
+        }
+      }
+      // 電柱（ふつうの道）と街灯（大通り）
+      for (let s = a + 12; s < b - 6; s += e.type ? 34 : 30) {
+        const p = at(e, s); if (isWater(p.x, p.z) || Math.abs(p.x) > HALF + 400) continue;
+        const o = off(p, R.hw - 0.4);
+        if (e.type) { for (const sd of [-1, 1]) { const u = off(p, sd * (R.hw - 0.4)); this.b.lampPost.add(u.x, 0, u.z, 0.22, 8, 0.22, p.nx, p.nz, .32, .35, .37); const v = off(p, sd * (R.hw - 1.4)); this.b.lampPost.add(v.x, 7.9, v.z, 0.35, 0.14, 2.2, p.nx, p.nz, .32, .35, .37); } } else this.b.pole.add(o.x, 0, o.z, 1, 1, 1, p.nz, -p.nx, 1, 1, 1);
+      }
+    }
+    // 交差点と曲がり角
+    for (const n of roads.nodes) {
+      if (n.edges.length < 2 || n.r === 0) continue;
+      const E = n.edges.map(i => roads.edges[i]).map(e => ({ e, a: roads.dirFrom(e, n.id), at: at(e, e.a === n.id ? e.trimA : e.len - e.trimB) })).sort((p, q) => p.a - q.a);
+      for (const [w, y, col] of [['hw', Y.walk, walk], ['cw', Y.road, E.some(k => k.e.type) ? asphalt2 : asphalt]]) {
+        const ring = [];
+        for (const k of E) {
+          const h = ROAD[k.e.type][w], u = off(k.at, h), v = off(k.at, -h), cx = Math.cos(k.a), cz = Math.sin(k.a);
+          const sd = p => cx * (p.z - n.z) - cz * (p.x - n.x);
+          ring.push(...(sd(u) < sd(v) ? [u, v] : [v, u]));
+        }
+        for (let i = 0; i < ring.length; i++) { const p = ring[i], q = ring[(i + 1) % ring.length]; G.flat({ x: n.x, z: n.z }, p, q, { x: n.x, z: n.z }, y + (w === 'cw' ? 0.004 : 0), col); }
+      }
+      // 信号機
+      if (n.signal) n.edges.forEach((ei, i) => {
+        const e = roads.edges[ei], isA = e.a === n.id, p = at(e, isA ? e.trimA : e.len - e.trimB), R = ROAD[e.type];
+        const side = isA ? -1 : 1, u = off(p, side * (R.hw - 0.5)), v = off(p, side * (R.cw * 0.55));
+        const dx = (isA ? -1 : 1) * -p.nz, dz = (isA ? -1 : 1) * p.nx; // 交差点へ向かう向き
+        this.b.lampPost.add(u.x, 0, u.z, 0.2, 6, 0.2, 0, 1, .55, .57, .58);
+        const m = { x: (u.x + v.x) / 2, z: (u.z + v.z) / 2 }, L = Math.hypot(u.x - v.x, u.z - v.z);
+        this.b.lampPost.add(m.x, 5.6, m.z, L, 0.14, 0.14, dx, dz, .55, .57, .58);
+        this.b.lampPost.add(v.x, 5.3, v.z, 1.7, 0.6, 0.3, dx, dz, .2, .22, .24);
+        this.lights.push({ n, i, x: v.x - dx * 0.2, z: v.z - dz * 0.2, dx, dz });
+      });
+    }
+    this.b.pole.end(); this.b.lampPost.end();
+    if (this.roadMesh) { this.scene.remove(this.roadMesh); this.roadMesh.geometry.dispose(); }
+    this.roadMesh = new THREE.Mesh(G.build(), this.vert);
+    this.scene.add(this.roadMesh);
+    this.roads = roads;
+    if (this.heat) this.setHeat(true);
+  }
+
+  setLights(traffic) {
+    const B = this.b.lamp; B.begin();
+    for (const l of this.lights) {
+      const c = traffic.light(l.n, l.i), sx = l.dz, sz = -l.dx;
+      // 日本の信号は横ならび：左から青・黄・赤
+      const o = (c === 2 ? 0.52 : c === 1 ? 0 : -0.52), [r, g, b] = c === 2 ? [.05, .85, .6] : c === 1 ? [1, .7, .05] : [1, .08, .05];
+      B.add(l.x + sx * o, 5.4, l.z + sz * o, 0.42, 0.42, 0.1, l.dx, l.dz, r, g, b);
+    }
+    B.end();
+  }
+
+  /** こみぐあいを道に色でかさねる */
+  setHeat(on) {
+    this.heat = on;
+    if (this.heatMesh) { this.scene.remove(this.heatMesh); this.heatMesh.geometry.dispose(); this.heatMesh = null; }
+    if (!on || !this.roads) return;
+    const G = new Geo(), stops = [[0, C(0x3fa66b)], [0.45, C(0x9cc04a)], [0.7, C(0xf0b429)], [0.95, C(0xe4572e)], [1.3, C(0x9b1c31)]];
+    const color = v => { for (let i = 1; i < stops.length; i++) if (v <= stops[i][0]) return stops[i - 1][1].clone().lerp(stops[i][1], (v - stops[i - 1][0]) / (stops[i][0] - stops[i - 1][0])); return stops[4][1]; };
+    for (const e of this.roads.liveEdges()) for (const d of [0, 1]) {
+      const col = color(this.roads.load(e, d)), w = ROAD[e.type].cw, sg = d ? -1 : 1;
+      for (let i = 1; i < e.pts.length; i++) {
+        const p = pointAt(e, e.cum[i - 1] + 0.01), q = pointAt(e, e.cum[i]);
+        const f = (k, o) => ({ x: k.x + k.dz * o * sg, z: k.z - k.dx * o * sg });
+        G.flat(f(p, 0.15), f(q, 0.15), f(q, w), f(p, w), Y.heat, col);
+      }
+    }
+    this.heatMesh = new THREE.Mesh(G.build(), new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.85, depthWrite: false }));
+    this.heatMesh.renderOrder = 6;
+    this.scene.add(this.heatMesh);
+  }
+
+  /** これから引く道の下書き */
+  showPlan(P) {
+    if (this.planMesh) { this.scene.remove(this.planMesh); this.planMesh.geometry.dispose(); this.planMesh = null; }
+    if (!P) return;
+    const G = new Geo(), col = C(P.ok ? 0x2f7fe0 : 0xe04a3a), R = ROAD[P.type], n = Math.max(1, P.poly.pts.length - 1);
+    for (let i = 1; i <= n; i++) {
+      const p = pointAt(P.poly, P.poly.cum[i - 1] + 0.01), q = pointAt(P.poly, P.poly.cum[i]);
+      const f = (k, o) => ({ x: k.x + k.dz * o, z: k.z - k.dx * o });
+      G.flat(f(p, -R.hw), f(q, -R.hw), f(q, R.hw), f(p, R.hw), Y.plan, col);
+    }
+    const disc = (x, z, r) => { for (let i = 0; i < 16; i++) { const a = i / 8 * Math.PI, b = (i + 1) / 8 * Math.PI; G.flat({ x, z }, { x: x + Math.cos(a) * r, z: z + Math.sin(a) * r }, { x: x + Math.cos(b) * r, z: z + Math.sin(b) * r }, { x, z }, Y.plan + 0.1, col); } };
+    disc(P.ax, P.az, R.hw + 2); disc(P.bx, P.bz, R.hw + 2);
+    if (P.handle) disc(P.handle.x, P.handle.z, Math.max(9, this.cam.dist * 0.022));
+    this.planMesh = new THREE.Mesh(G.build(), new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.72, depthTest: false }));
+    this.planMesh.renderOrder = 9;
+    this.scene.add(this.planMesh);
+  }
+
+  // ---------- 建物 ----------
+  setLots(lots) {
+    const B = this.b, K = ['wall', 'gable', 'tube', 'pad', 'zone'];
+    for (const k of K) B[k].begin();
+    const zc = { 0: [.95, .95, .95], 1: [.2, .62, .22], 2: [.12, .4, .85], 3: [.9, .6, .06] };
+    for (const l of lots.list) {
+      if (this.zoneMode || (l.zone && !l.b)) {
+        const c = zc[l.zone], k = this.zoneMode ? 1 : 0.8;
+        if (!l.b || this.zoneMode) B.zone.add(l.x, Y.pad + 0.03, l.z, LOT_W - 1.2, 1, LOT_D - 1.2, l.dx, l.dz, c[0] * k, c[1] * k, c[2] * k);
+      }
+      if (l.b) this.building(l);
+    }
+    for (const k of K) B[k].end();
+  }
+
+  building(l) {
+    const B = this.b, b = l.b, s = b.seed, rx = l.dz, rz = -l.dx; // rx,rz=右向き
+    const at = (r, f) => [l.x + rx * r + l.dx * f, l.z + rz * r + l.dz * f];
+    const wall = (r, f, y, w, h, d, c, st) => { const p = at(r, f); B.wall.add(p[0], y, p[1], w, h, d, l.dx, l.dz, c[0], c[1], c[2], st, s % 61); };
+    const roof = (r, f, y, w, h, d, c, turn) => { const p = at(r, f); B.gable.add(p[0], y, p[1], turn ? d : w, h, turn ? w : d, turn ? rx : l.dx, turn ? rz : l.dz, c[0], c[1], c[2]); };
+    const pad = c => B.pad.add(l.x, Y.pad, l.z, LOT_W, 1, LOT_D + 9.9, l.dx, l.dz, ...c);
+    // 工事中
+    if (b.build < 1) {
+      pad([.42, .36, .27]);
+      const H = [[7, 9, 30, 60], [5, 14, 26, 60], [7, 10, 14]][l.zone - 1][b.lv];
+      wall(0, 0, 0, 12, Math.max(1, H * b.build), 13, [.36, .5, .56], 4);
+      return;
+    }
+    const pick = a => a[s % a.length], pick2 = a => a[(s * 7 + 3) % a.length];
+    const wallC = pick([[.86, .82, .73], [.9, .9, .87], [.74, .65, .53], [.8, .8, .78], [.83, .74, .66], [.62, .64, .62]]);
+    const tile = pick2([[.085, .1, .125], [.12, .13, .14], [.2, .1, .075], [.06, .1, .15], [.15, .115, .09]]);
+    const gray = [.5, .5, .48], v = (s % 10) / 10;
+    if (l.zone === 1) {
+      if (b.lv === 0) {
+        pad([.3, .38, .19]);
+        for (const [r, k] of [[-3.9, 0], [3.9, 1]]) {
+          const c = k ? wallC : pick2([[.88, .86, .8], [.7, .62, .52], [.8, .82, .83]]), h = 5.4 + ((s + k * 3) % 3) * 0.3, f = -1 + ((s + k) % 3), t = (s + k) % 2 === 0;
+          wall(r, f, 0, 6.6, h, 8.6, c, 1); roof(r, f, h, 7.6, 2.1, 9.8, k ? tile : [tile[0] * 1.3, tile[1] * 1.1, tile[2]], t);
+          wall(r + 1, f + 4.9, 0, 2, 2.6, 1.4, [c[0] * .8, c[1] * .78, c[2] * .75], 0);
+        }
+        wall(-6.6, 8.4, 0, 1.6, 1.1, 1.2, [.13, .27, .09], 0); if (s % 2) wall(6.4, 8.4, 0, 2, 1.3, 1.2, [.16, .3, .1], 0);
+      } else if (b.lv === 1) {
+        pad([.4, .41, .37]);
+        const h = 6 + (s % 2) * 3; wall(0, -1.5, 0, 14, h, 9.5, wallC, 2);
+        if (s % 3) roof(0, -1.5, h, 15, 1.7, 11, tile); else wall(0, -1.5, h, 14.4, .5, 9.9, gray, 0);
+        wall(-7.4, -1.5, 0, .9, h, 2.4, gray, 0);
+      } else {
+        pad([.46, .46, .43]);
+        const tall = b.lv === 3, h = tall ? 54 + v * 34 : 21 + (s % 6) * 3, w = tall ? 13.5 : 14.6, d = tall ? 14 : 11.5, c = pick([[.86, .84, .78], [.68, .56, .47], [.9, .9, .9], [.6, .62, .65], [.78, .7, .6]]);
+        wall(0, -1.5, 0, w, h, d, c, 2); wall(0, -1.5, h, w + .3, .9, d + .3, [c[0] * .75, c[1] * .75, c[2] * .75], 0);
+        wall(3, -3, h, 4.5, tall ? 4.5 : 3, 4, gray, 0); wall(0, 5.6, 0, 6, 3.2, 3.4, [.35, .33, .3], 0);
+      }
+    } else if (l.zone === 2) {
+      pad([.3, .31, .32]);
+      if (b.lv === 0) { const h = 4.6 + (s % 3) * .3; wall(0, -3, 0, 14, h, 10.5, [.9, .9, .87], 5); wall(0, -3, h, 14.3, .35, 10.8, gray, 0); wall(4, -4, h, 2, 1.1, 1.6, [.7, .72, .72], 0); }
+      else if (b.lv === 1) { const h = 11 + (s % 4) * 3; wall(0, -1, 0, 14, h, 15, wallC, 5); wall(0, -1, h, 14.3, .7, 15.3, gray, 0); wall(6.2, 6.8, 5, .5, h - 6.5, 1.6, pick2([[.7, .1, .08], [.06, .24, .6], [.85, .5, .04], [.04, .4, .24]]), 0); wall(-3, -4, h, 4, 2.4, 3.6, gray, 0); }
+      else if (b.lv === 2) { const h = 22 + (s % 4) * 3; wall(0, -.5, 0, 15.6, h, 18, [.88, .86, .82], 5); wall(0, -.5, h, 15.8, 1, 18.2, gray, 0); wall(0, 6, h, 9, 3.4, .8, pick2([[.75, .08, .1], [.05, .25, .65], [.86, .42, .03]]), 0); }
+      else { const h = 58 + v * 50, c = pick([[.32, .45, .52], [.5, .55, .57], [.25, .33, .4], [.7, .72, .72]]); wall(0, -.5, 0, 15.4, 9, 17, [.6, .6, .58], 5); wall(0, -1, 9, 14, h - 9, 14.5, c, 3); wall(0, -1, h, 14.2, 1, 14.7, [.4, .42, .44], 0); wall(0, -2, h, 6, 4, 6, gray, 0); }
+    } else {
+      pad([.36, .35, .32]);
+      const c = pick([[.62, .66, .66], [.72, .68, .58], [.5, .58, .62], [.76, .76, .73]]), rc = pick2([[.16, .28, .34], [.32, .34, .35], [.36, .16, .1]]);
+      if (b.lv === 0) { wall(0, -1.5, 0, 14, 5.5, 13, c, 4); for (const f of [-5.8, -1.5, 2.8]) roof(0, f, 5.5, 14.2, 1.9, 4.4, rc); }
+      else {
+        const big = b.lv === 2, h = big ? 13 : 8.5;
+        wall(-1, -1, 0, 13.5, h, 17, c, 4); roof(-1, -1, h, 14, 2.4, 17.6, rc, true);
+        const [x, z] = at(6.7, -6); B.tube.add(x, 0, z, 2, big ? 30 : 20, 2, l.dx, l.dz, .75, .73, .7);
+        B.tube.add(x, big ? 26 : 17, z, 2.08, 2, 2.08, l.dx, l.dz, .7, .13, .09);
+        if (big) { const [u, w] = at(6.4, 3); B.tube.add(u, 0, w, 3.4, 8, 3.4, l.dx, l.dz, .85, .86, .86); }
+      }
+    }
+  }
+
+  // ---------- 車と人 ----------
+  setMovers(tr, hideId) {
+    const { car, truck, man } = this.b;
+    car.begin(); truck.begin(); man.begin();
+    const c = this._c || (this._c = new Map());
+    const col = h => { let v = c.get(h); if (!v) c.set(h, v = C(h)); return v; };
+    for (const k of tr.cars) {
+      if (k.id === hideId) continue;
+      const q = col(k.color), t = k.kind === 'truck', B = t ? truck : car, L = k.len;
+      // s は車の前の端なので、真ん中は半分うしろ
+      B.add(k.x - k.dx * L / 2, Y.road, k.z - k.dz * L / 2, t ? 2.2 : 1.75, t ? 3 : 1.5, L, k.dx, k.dz, q.r, q.g, q.b);
+    }
+    const near = this.cam.dist < 700 || this.ride;
+    if (near) for (const w of tr.walkers) { const q = col(w.color); man.add(w.x, Y.walk + Math.abs(Math.sin(w.t * 6)) * 0.07, w.z, 1, 1, 1, w.dx, w.dz, q.r, q.g, q.b); }
+    car.end(); truck.end(); man.end();
+  }
+
+  // ---------- 空の色と明るさ ----------
+  setTime(hour, always) {
+    const h = always ? 12 : hour;
+    const day = smooth(4.6, 7, h) * (1 - smooth(17.2, 19.6, h));
+    const dusk = Math.max(0, 1 - Math.abs(h - 5.9) / 1.4, 1 - Math.abs(h - 18.1) / 1.5);
+    this.night.value = 1 - smooth(0.12, 0.62, day);
+    const sky = C(0x24344f).lerp(C(0xcfe3ee), day).lerp(C(0xf0b48a), dusk * 0.55);
+    this.scene.background.copy(sky); this.scene.fog.color.copy(sky);
+    this.sun.intensity = lerp(0.5, 2.5, day);
+    this.sun.color.set(0x9db8e8).lerp(C(0xfff1d8), day).lerp(C(0xffb070), dusk * 0.5);
+    this.sky.intensity = lerp(0.95, 1.5, day);
+    this.sky.color.set(0x7f9bd0).lerp(C(0xdcecf7), day);
+    this.shadeMat.opacity = lerp(0.1, 0.27, day);
+  }
+
+  // ---------- カメラ ----------
+  move(dt) {
+    const c = this.cam, w = this.want, k = 1 - Math.exp(-dt * 14);
+    w.dist = Math.max(45, Math.min(1500, w.dist)); w.x = Math.max(-1050, Math.min(1050, w.x)); w.z = Math.max(-1000, Math.min(1000, w.z));
+    w.tilt = Math.max(-0.45, Math.min(0.8, w.tilt));
+    for (const f of ['x', 'z', 'dist', 'yaw', 'tilt']) c[f] += (w[f] - c[f]) * k;
+    const cam = this.camera, r = this.ride;
+    if (r) {
+      const t = r.car, kk = 1 - Math.exp(-dt * 7);
+      r.dx += (t.dx - r.dx) * kk; r.dz += (t.dz - r.dz) * kk;
+      const l = Math.hypot(r.dx, r.dz) || 1, a = Math.atan2(r.dz / l, r.dx / l) + r.look, fx = Math.cos(a), fz = Math.sin(a);
+      const cx = t.x - t.dx * t.len / 2, cz = t.z - t.dz * t.len / 2;
+      if (r.inside) { cam.position.set(cx + t.dx * 0.3, (t.kind === 'truck' ? 2.5 : 1.55), cz + t.dz * 0.3); cam.lookAt(cx + fx * 30, 1.6 + r.up * 20, cz + fz * 30); }
+      else { cam.position.set(cx - fx * 12, 5.2 + r.up * 8, cz - fz * 12); cam.lookAt(cx + fx * 8, 1.6, cz + fz * 8); }
+      cam.near = 0.4;
+    } else {
+      const pitch = Math.max(0.2, Math.min(1.5, lerp(0.62, 1.05, smooth(100, 1300, c.dist)) + c.tilt));
+      cam.position.set(c.x + Math.sin(c.yaw) * Math.cos(pitch) * c.dist, Math.sin(pitch) * c.dist, c.z + Math.cos(c.yaw) * Math.cos(pitch) * c.dist);
+      cam.lookAt(c.x, 0, c.z);
+      cam.near = Math.max(1, c.dist * 0.06);
+      const g = heightAt(cam.position.x, cam.position.z) + 8; if (cam.position.y < g) cam.position.y = g;
+    }
+    this.scene.fog.near = r ? 500 : 1300 + c.dist * 0.6; this.scene.fog.far = r ? 2300 : 3300 + c.dist;
+    this.fuji.visible = r ? true : pitchSees(cam);
+    cam.updateProjectionMatrix(); cam.updateMatrixWorld();
+  }
+
+  /** 画面の場所 → 地面の場所 */
+  ground(px, py) {
+    const v = new THREE.Vector3(px / window.innerWidth * 2 - 1, -(py / window.innerHeight) * 2 + 1, 0.5).unproject(this.camera), o = this.camera.position;
+    const d = v.sub(o); if (d.y > -0.001 * d.length()) return null;
+    const t = -o.y / d.y;
+    return { x: o.x + d.x * t, z: o.z + d.z * t };
+  }
+  /** 3Dの場所 → 画面の場所 */
+  screen(x, y, z) {
+    const v = new THREE.Vector3(x, y, z).project(this.camera);
+    return { x: (v.x + 1) / 2 * window.innerWidth, y: (1 - v.y) / 2 * window.innerHeight, ok: v.z < 1 };
+  }
+  /** 遠くから見る時は、小さすぎて見えない物を描かない */
+  thin() {
+    const far = !this.ride && this.cam.dist > 760;
+    for (const k of ['pole', 'lampPost', 'lamp', 'trunk', 'man']) { const b = this.b[k]; b.mesh.visible = !far && b.n > 0; if (b.shadow) b.shadow.visible = b.mesh.visible && this.shadows; }
+    for (const k of ['car', 'truck']) if (far) this.b[k].shadow.visible = false;
+  }
+  draw() { this.thin(); this.gl.render(this.scene, this.camera); }
+}
+function pitchSees(cam) { return cam.position.y < 900; }
