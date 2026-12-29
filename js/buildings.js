@@ -25,6 +25,10 @@ export const FAC = {
   engine: { name: '消防署', kind: '安全', cost: 1.2e8, keep: 2.5e6, fire: true },
   koban: { name: '交番', kind: '安全', cost: 0.4e8, keep: 8e5, safe: 1, r: 270 },
   police: { name: '警察署', kind: '安全', cost: 3e8, keep: 6e6, safe: 1, r: 680, need: 3000 },
+  school: { name: '小中学校', kind: '学校', cost: 3.5e8, keep: 8e6, pupils: 500, r: 430 },
+  uni: { name: '大学', kind: '学校', cost: 18e8, keep: 3e7, uni: true, need: 15000 },
+  clinic: { name: '診療所', kind: '病院', cost: 0.9e8, keep: 2.5e6, care: 2500, r: 330 },
+  hospital: { name: '総合病院', kind: '病院', cost: 12e8, keep: 3e7, care: 20000, r: 850, need: 5000 },
   park: { name: '公園', kind: 'くらし', cost: 0.25e8, keep: 2e5, happy: 8, r: 130 },
   port: { name: '空港', kind: '空港', cost: 45e8, keep: 2.2e7, need: 10000, port: true },
   shrine: { name: '神社', kind: 'くらし', cost: 0.6e8, keep: 1e5, happy: 6, r: 220 },
@@ -200,5 +204,5 @@ export class Lots {
 }
 
 export function newBuilding(lv = 0) {
-  return { lv, occ: 0, sat: 60, age: 0, build: 0, seed: Math.floor(Math.random() * 997), late: 1, min: 0, empty: 0, dark: false, dry: false, broken: 0, trash: 0, fire: 0, help: 0, vac: false, crush: 1, far: false, open: false, move: 0 };
+  return { lv, occ: 0, sat: 60, age: 0, build: 0, seed: Math.floor(Math.random() * 997), late: 1, min: 0, empty: 0, dark: false, dry: false, broken: 0, trash: 0, fire: 0, help: 0, vac: false, crush: 1, far: false, open: false, move: 0, load: 0, full: 0, edu: 0, med: 0 };
 }

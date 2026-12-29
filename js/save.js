@@ -1,5 +1,6 @@
 // 街の保存。この端末のブラウザの中だけに保存する（ネットには送らない）
 import { newBuilding, FAC } from './buildings.js';
+import { HIST } from './sim.js';
 import { Land } from './land.js';
 import { ground, setCuts } from './terrain.js';
 import { Airport } from './airport.js';
@@ -19,8 +20,8 @@ export function pack(W) {
     return a;
   });
   return {
-    app: 'machi', v: 4, at: Date.now(), nodes, edges, lots,
-    city: { name: C.name, money: Math.round(C.money), loan: C.loan, tax: C.tax, month: C.month, hour: C.hour, best: C.best, goal: C.goal, last: C.last, pop: C.pop, clean: C.clean, grace: C.grace, grace2: C.grace2, transit: W.transit.pack(), port: R.airport ? R.airport.pack() : null, areas: C.areas.map(a => ({ name: a.name, x: r1(a.x), z: r1(a.z) })), land: R.land.list(), cuts: [...ground.cuts] },
+    app: 'machi', v: 5, at: Date.now(), nodes, edges, lots,
+    city: { name: C.name, money: Math.round(C.money), loan: C.loan, tax: C.tax, month: C.month, hour: C.hour, best: C.best, goal: C.goal, last: C.last, pop: C.pop, clean: C.clean, grace: C.grace, grace2: C.grace2, grace3: C.grace3, hist: C.hist, transit: W.transit.pack(), port: R.airport ? R.airport.pack() : null, areas: C.areas.map(a => ({ name: a.name, x: r1(a.x), z: r1(a.z) })), land: R.land.list(), cuts: [...ground.cuts] },
     cam: { ...W.view.want },
   };
 }
@@ -74,6 +75,8 @@ export function unpack(W, d) {
   C.month = num(c.month, 0, 1e6, 0) | 0; C.hour = num(c.hour, 0, 23, 7) | 0; C.best = num(c.best, 0, 1e7, 0); C.goal = num(c.goal, 1, 9, 1) | 0; C.last = c.last || null;
   C.clean = !!c.clean; C.grace = d.v >= 2 ? num(c.grace, 0, 1e6, 0) : C.month + 12;
   C.grace2 = d.v >= 3 ? num(c.grace2, 0, 1e6, 0) : C.month + 12;
+  C.grace3 = d.v >= 5 ? num(c.grace3, 0, 1e6, 0) : C.month + 12; C.ill = [];
+  C.hist = (Array.isArray(c.hist) ? c.hist : []).filter(a => Array.isArray(a) && a.length === 4 && a.every(Number.isFinite)).slice(-HIST);
   C.areas = (Array.isArray(c.areas) ? c.areas : []).filter(a => a && typeof a === 'object').slice(0, 30).map(a => ({ name: String(a.name || '').slice(0, 10) || '地区', x: num(a.x, -1000, 1000, 0), z: num(a.z, -1000, 1000, 0) }));
   C.air.fill(0);
   W.transit.unpack(c.transit); L.railV = W.transit.version;

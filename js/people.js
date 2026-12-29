@@ -87,13 +87,15 @@ export function peopleParts(view, Batch, Geo, mat) {
   face.setAttribute('position', new THREE.Float32BufferAttribute([-a, y0, z, a, y0, z, a, y1, z, -a, y0, z, a, y1, z, -a, y1, z], 3));
   face.setAttribute('normal', new THREE.Float32BufferAttribute([0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1], 3));
   face.setAttribute('uv', new THREE.Float32BufferAttribute([0, 0, 1, 0, 1, 1, 0, 0, 1, 1, 0, 1], 2));
-  return { body: new Batch(view, body.build(), mat, { shade: true, cap: 128 }), head: new Batch(view, head.build(), mat, { cap: 128 }), face: new Batch(view, face, faceMaterial(), { style: true, cap: 128 }), hair };
+  const bag = new Geo(); bag.box(0, 0.86, -0.24, 0.4, 0.46, 0.2, W); for (const s of [-1, 1]) bag.box(s * 0.15, 0.95, 0.15, 0.06, 0.42, 0.03, W);
+  return { bag: new Batch(view, bag.build(), mat, { cap: 64 }), body: new Batch(view, body.build(), mat, { shade: true, cap: 128 }), head: new Batch(view, head.build(), mat, { cap: 128 }), face: new Batch(view, face, faceMaterial(), { style: true, cap: 128 }), hair };
 }
 
 /** その人の見た目を決める */
-export function newLook() {
+export function newLook(kid) {
   const r = n => Math.floor(Math.random() * n), face = r(FACES);
   let style = r(STYLES); if (face === 6 && (style === 2 || style === 4)) style = 0; // ひげの人は短い髪
+  if (kid) return { face: [0, 1, 2, 3, 5, 7][r(6)], style: r(3) ? 3 : r(3), skin: SKIN[r(SKIN.length)], hair: HAIR[r(3)], hat: 0xf2c21a, bag: [0xb3262b, 0x25282e, 0x2f5fa8, 0x8a5a34][r(4)] }; // 黄色いぼうしとランドセル
   return { face, style, skin: SKIN[r(SKIN.length)], hair: face === 4 ? HAIR[4 + r(2)] : HAIR[r(4)], hat: [0xc94f4f, 0x2f6fb5, 0xe0a63c, 0x3f8f5f][r(4)] };
 }
 export const moodOf = sat => (sat >= 64 ? 0 : sat >= 45 ? 1 : 2);

@@ -44,7 +44,7 @@
       <div class="sign-row"><span class="big" id="pop">0</span><span>人</span><i></i><span id="date"></span></div>
     </div>
     <button class="chip money" id="moneyChip"><span>お金</span><b id="money"></b><em id="flow"></em></button>
-    <div class="chip"><span>満足度</span><b id="sat">-</b></div>
+    <button class="chip" id="satChip"><span>満足度</span><b id="sat">-</b></button>
     <div class="speed" id="speed">
       <button data-s="0" aria-label="止める"><svg><use href="#i-pause"/></svg></button>
       <button data-s="1" aria-label="ふつうの速さ"><svg><use href="#i-p1"/></svg></button>
@@ -70,7 +70,7 @@
   <div class="tag" id="tag" hidden></div>
 
   <div class="options" id="options" hidden></div>
-  <div class="layers" id="layers" hidden><div class="seg"><button data-l="heat">渋滞</button><button data-l="air">空気のよごれ</button><button data-l="util">電気と水</button><button data-l="trash">ゴミ</button><button data-l="safe">安全</button><button data-l="line">路線図</button><button data-l="">消す</button></div><div class="heatkey" id="heatkey"></div></div>
+  <div class="layers" id="layers" hidden><div class="seg"><button data-l="heat">渋滞</button><button data-l="air">空気のよごれ</button><button data-l="util">電気と水</button><button data-l="trash">ゴミ</button><button data-l="safe">安全</button><button data-l="edu">学校と病院</button><button data-l="line">路線図</button><button id="graphBtn">グラフ</button><button data-l="">消す</button></div><div class="heatkey" id="heatkey"></div></div>
   <nav id="tools">
     <button data-t="look"><svg><use href="#i-look"/></svg>見る</button>
     <button data-t="road"><svg><use href="#i-road"/></svg>道</button>

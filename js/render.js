@@ -662,14 +662,14 @@ export class View {
     const t = r.car, o = r.o || (r.o = {});
     if (t.kind === 'train') { this.transit.carAt(t.t, 0, o); t.x = o.x; t.z = o.z; t.y = o.y; t.dx = o.dx; t.dz = o.dz; t.v = t.t.v; return { eye: CAR_L / 2 + .3, up: 2.3, back: 34, high: 13, side: 1.6, y: o.y, tail: 0, look: 40 }; }
     if (t.kind === 'plane') return { eye: 17.6, up: 5.2, back: 58, high: 15, side: 2.6, y: t.y + (this.port ? this.port.y : 0), tail: 0, look: 60 };
-    if (t.look) return { eye: .25, up: 1.5, back: 3.4, high: 2.3, side: .1, y: Y.walk, tail: 0, look: 6 };
+    if (t.look) return { eye: .25, up: t.kid ? 1.12 : 1.5, back: 3.4, high: 2.3, side: .1, y: Y.walk, tail: 0, look: 6 };
     return { eye: .3, up: t.len > 6 ? 2.5 : 1.55, back: 12, high: 5.2, side: t.len > 6 ? 1.3 : 1, y: 0, tail: t.len / 2, look: 30 };
   }
 
   setLights(traffic) {
     this.time5 = traffic.time * 1.2;
     const B = this.b.lamp; B.begin();
-    for (const p of traffic.special) { const on = Math.floor(traffic.time * 5) % 2, f = p.kind === 'fire'; for (const sd of [-1, 1]) B.add(p.x - p.dx * 2 + p.dz * sd * .5, f ? 3.1 : 1.65, p.z - p.dz * 2 - p.dx * sd * .5, .6, .35, .4, p.dx, p.dz, sd > 0 === !!on ? 1 : .35, .03, .02); }
+    for (const p of traffic.special) { const on = Math.floor(traffic.time * 5) % 2, f = p.kind === 'fire'; for (const sd of [-1, 1]) B.add(p.x - p.dx * 2 + p.dz * sd * .5, f ? 3.1 : p.kind === 'amb' ? 2.6 : 1.65, p.z - p.dz * 2 - p.dx * sd * .5, .6, .35, .4, p.dx, p.dz, sd > 0 === !!on ? 1 : .35, .03, .02); }
     for (const l of this.lights) {
       const c = traffic.light(l.n, l.i), sx = l.dz, sz = -l.dx;
       // 日本の信号は横ならび：左から青・黄・赤
@@ -724,9 +724,10 @@ export class View {
     this.stacks = []; this.mills = []; this.fires = [];
     const zc = { 0: [.95, .95, .95], 1: [.2, .62, .22], 2: [.12, .4, .85], 3: [.9, .6, .06], 4: [.5, .25, .7] };
     for (const l of lots.list) {
-      if ((this.layer === 'trash' || this.layer === 'safe') && l.b) {
+      if ((this.layer === 'trash' || this.layer === 'safe' || this.layer === 'edu') && l.b) {
         const b = l.b, f = l.zone === 4 ? FAC[l.f] : null; let c;
         if (this.layer === 'trash') c = f ? (f.trash ? [.5, .25, .7] : [.5, .5, .5]) : b.trash > 60 ? [.45, .02, .1] : b.trash > 25 ? [.95, .5, .02] : [.12, .6, .25];
+        else if (this.layer === 'edu') { const s = b.edu < .3, m = b.med < .3; c = f ? (f.pupils || f.care || f.uni ? [.5, .25, .7] : [.5, .5, .5]) : l.zone !== 1 ? [.62, .62, .6] : s && m ? [.45, .02, .1] : s ? [.95, .5, .02] : m ? [.1, .3, .95] : [.12, .6, .25]; }
         else { const far = b.far, th = l.zone < 3 && !((b.cover || 0) > 0.35); c = f ? (f.fire || f.safe ? [.5, .25, .7] : [.5, .5, .5]) : far && th ? [.45, .02, .1] : far ? [.95, .5, .02] : th ? [.1, .3, .95] : [.12, .6, .25]; }
         B.zone.add(l.x, Y.pad + 0.03, l.z, LOT_W - 0.6, 1, LOT_D + 6, l.dx, l.dz, ...c);
       } else if (this.layer === 'util' && l.b) {
@@ -830,6 +831,14 @@ export class View {
     else if (k === 'koban') { pad([.42, .42, .4]); wall(0, 1, 0, 8, 4, 7, [.88, .87, .82], 5); wall(0, 1, 4, 8.8, .6, 7.8, [.16, .22, .34], 0); tube(0, 5.2, 4.6, 1, 1, [.9, .05, .04]); for (const [r, f, s] of [[-6.3, -7, 6], [6, -6.5, 6.5]]) tree(r, f, s); }
     else if (k === 'police') { pad([.4, .4, .4]); wall(0, -2, 0, 14.5, 16, 12, [.74, .76, .78], 1); wall(0, -2, 16, 14.8, .8, 12.3, [.2, .26, .4], 0); wall(0, 4.6, 0, 6, 3.6, 2, [.4, .44, .5], 0); wall(0, 4.3, 12.4, 3, 2, .4, [.85, .68, .15], 0); tube(4, -4, 16.5, .4, 9, red); }
     else if (k === 'park') { pad([.22, .42, .12]); for (const [r, f, s] of [[-6, -7, 7], [5.5, -7.5, 6], [-6.3, 1, 5.5], [6.2, 5.5, 6], [0, -8.2, 5]]) tree(r, f, s); tube(1, -1.5, .02, 6, .18, [.12, .36, .46]); wall(-3, 5.5, 0, 2.6, .5, .6, [.35, .2, .1], 0); wall(4, 3, 0, .3, 2.6, .3, [.75, .2, .1], 0); wall(4, 0.6, 0, .3, 2.6, .3, [.75, .2, .1], 0); { const [x, z] = at(4, 1.8); B.wall.add(x, 2.5, z, .3, .3, 2.7, l.dx, l.dz, .75, .2, .1, 0, 0); } }
+    else if (k === 'school') { // 校舎と校庭、体育館、時計、朝礼台
+      pad([.62, .5, .33]); wall(-1.2, -6.2, 0, 13.5, 10.5, 6, [.88, .85, .78], 1); wall(-1.2, -6.2, 10.5, 13.9, .5, 6.4, [.5, .5, .48], 0); wall(-1.2, -3, 0, 3.4, 12.5, 1, [.82, .78, .7], 0); wall(-1.2, -2.4, 10.4, 1.5, 1.5, .1, [.97, .97, .95], 0);
+      wall(5.6, 1.6, 0, 4.4, 5, 7.5, [.8, .82, .8], 0); roof(5.6, 1.6, 5, 5, 1.8, 8, [.16, .34, .46]); wall(-3, 5.5, .02, 8.5, .04, .16, [.92, .92, .9], 0); wall(-3, .3, .02, 8.5, .04, .16, [.92, .92, .9], 0); for (const r of [-7.2, 1.2]) wall(r, 2.9, .02, .16, .04, 5.2, [.92, .92, .9], 0);
+      for (const [r, f, s] of [[-7, 8.4, 4.4], [2.4, 8.6, 4]]) tree(r, f, s); tube(-5.4, -2.4, 0, .14, 8, [.8, .8, .8]);
+    }
+    else if (k === 'uni') { pad([.32, .42, .22]); wall(-4.2, -3.5, 0, 6.5, 17, 11, [.6, .36, .27], 1); wall(-4.2, -3.5, 17, 6.9, .6, 11.4, [.86, .84, .78], 0); wall(3.8, -5.5, 0, 8, 11, 7.5, [.66, .42, .32], 1); wall(3.8, -5.5, 11, 8.4, .5, 7.9, [.86, .84, .78], 0); wall(0, -1.6, 0, 3, 25, 3, [.86, .82, .74], 0); wall(0, -.05, 20.5, 2, 2, .1, [.98, .98, .95], 0); roof(0, -1.6, 25, 3.6, 2.6, 3.6, [.2, .34, .3]); for (const [r, f, s] of [[5.5, 2, 6], [-5.5, 7, 5.5], [6.2, 7.4, 5]]) tree(r, f, s); wall(0, 5, .02, 2.2, .05, 10, [.7, .67, .6], 0); }
+    else if (k === 'clinic') { pad([.42, .43, .41]); wall(-1.5, -3, 0, 11, 6, 9, [.9, .92, .9], 1); wall(-1.5, -3, 6, 11.4, .5, 9.4, [.3, .55, .5], 0); wall(-1.5, 1.9, 0, 4, 3, 1.2, [.55, .72, .7], 0); for (const [w, h] of [[2.2, .7], [.7, 2.2]]) wall(-1.5, 1.62, 5 - h / 2, w, h, .12, [.12, .55, .3], 0); for (const [r, f, s] of [[6.2, -6, 5.5], [6.2, 4, 4.5]]) tree(r, f, s); }
+    else if (k === 'hospital') { pad([.4, .41, .41]); wall(-1, -3.5, 0, 14, 25, 9.5, [.9, .91, .9], 1); wall(-1, -3.5, 25, 14.4, .7, 9.9, [.4, .6, .66], 0); wall(-1, -3.5, 25.7, 6, 3.4, 5, [.8, .82, .82], 0); wall(0, 3.6, 0, 11, 5.5, 5, [.84, .88, .88], 1); wall(0, 6.7, 3.4, 6, .4, 2.6, [.3, .52, .6], 0); for (const [w, h] of [[3.4, 1.1], [1.1, 3.4]]) wall(3.6, 1.32, 21.5 - h / 2, w, h, .14, [.12, .55, .3], 0); tube(-4.6, -3.5, 25.75, 4.6, .2, [.2, .45, .32]); tree(-6.8, 7.8, 5); }
     else { pad([.45, .43, .36]); for (const r of [-2.6, 2.6]) tube(r, 7, 0, .7, 5.4, red); wall(0, 7, 5.3, 8, .6, .8, red, 0); wall(0, 7, 4, 5.6, .4, .5, red, 0); wall(0, -4.5, 0, 7.5, .8, 7, [.5, .48, .44], 0); wall(0, -4.5, .8, 6, 3, 5, [.45, .2, .1], 0); roof(0, -4.5, 3.8, 9, 2.8, 8.4, [.09, .12, .12]); for (const [r, f, s] of [[-6.3, -7, 8], [6.3, -7.5, 8.5], [-6.5, 1, 6.5], [6.6, 0, 6]]) tree(r, f, s); }
   }
 
@@ -905,7 +914,7 @@ export class View {
       // s は車の前の端なので、真ん中は半分うしろ
       B.add(k.x - k.dx * L / 2, Y.road, k.z - k.dz * L / 2, t ? 2.2 : 1.75, t ? 3 : 1.5, L, k.dx, k.dz, q.r, q.g, q.b);
     }
-    for (const p of tr.special) { const f = p.kind === 'fire', L = f ? 7.6 : 4.6; (f ? truck : car).add(p.x - p.dx * L / 2, Y.road, p.z - p.dz * L / 2, f ? 2.3 : 1.8, f ? 3 : 1.55, L, p.dx, p.dz, ...(f ? [.78, .03, .03] : [.95, .95, .95])); if (!f) band.add(p.x - p.dx * L / 2, .35, p.z - p.dz * L / 2, 1.86, .5, L * .98, p.dx, p.dz, .03, .03, .04); }
+    for (const p of tr.special) { const f = p.kind === 'fire', L = f ? 7.6 : 4.6; if (p.kind === 'amb') { const x = p.x - p.dx * 2.8, z = p.z - p.dz * 2.8; truck.add(x, Y.road, z, 2, 2.5, 5.6, p.dx, p.dz, .95, .95, .95); band.add(x, 1.1, z, 2.06, .32, 5.5, p.dx, p.dz, .82, .05, .05); continue; } (f ? truck : car).add(p.x - p.dx * L / 2, Y.road, p.z - p.dz * L / 2, f ? 2.3 : 1.8, f ? 3 : 1.55, L, p.dx, p.dz, ...(f ? [.78, .03, .03] : [.95, .95, .95])); if (!f) band.add(p.x - p.dx * L / 2, .35, p.z - p.dz * L / 2, 1.86, .5, L * .98, p.dx, p.dz, .03, .03, .04); }
     const o = this._o || (this._o = {});
     if (X) for (const l of X.rails) { const q = col(COLORS[l.c][1]); for (const t of l.trains) for (let j = 0; j < l.cars; j++) { X.carAt(t, j, o); if (heightAt(o.x, o.z) > o.y + 6) continue; train.add(o.x, o.y + .15, o.z, 2.75, 3.3, CAR_L - .35, o.dx, o.dz, .8, .83, .85); band.add(o.x, o.y + 1.2, o.z, 2.81, .42, CAR_L - .8, o.dx, o.dz, q.r, q.g, q.b); } }
     const near = this.ride ? !(this.ride.car.y > 60) : this.cam.dist < 700;
@@ -916,16 +925,17 @@ export class View {
       man.add(p.x + p.dz * w * sd, y, p.z - p.dx * w * sd, 1, 1, 1, -p.dz * sd, p.dx * sd, c.r, c.g, c.b);
     } }
     // 近い時だけ、顔・髪型つきの人にかえる
-    const F = this.folk, all = [F.body, F.head, F.face, ...F.hair], close = near && (this.cam.dist < 130 || this.ride), P = this.camera.position;
+    const F = this.folk, all = [F.body, F.head, F.face, F.bag, ...F.hair], close = near && (this.cam.dist < 130 || this.ride), P = this.camera.position;
     for (const b of all) b.begin();
     if (close) for (const w of tr.walkers) {
       if (w === hideId) continue;
       const L = w.look, y = Y.walk + Math.abs(Math.sin(w.t * 6)) * 0.05, q = col(w.color), far = Math.hypot(w.x - P.x, w.z - P.z) > 190;
-      if (far) { man.add(w.x, y, w.z, 1, 1, 1, w.dx, w.dz, q.r, q.g, q.b); continue; }
+      const k = w.kid ? .74 : 1; if (far) { man.add(w.x, y, w.z, k, k, k, w.dx, w.dz, q.r, q.g, q.b); continue; }
       const s = col(L.skin), h = col(L.style === 3 ? L.hat : L.hair);
-      F.body.add(w.x, y, w.z, 1, 1, 1, w.dx, w.dz, q.r, q.g, q.b); F.head.add(w.x, y, w.z, 1, 1, 1, w.dx, w.dz, s.r, s.g, s.b);
-      F.hair[L.style].add(w.x, y, w.z, 1, 1, 1, w.dx, w.dz, h.r, h.g, h.b); F.face.add(w.x, y, w.z, 1, 1, 1, w.dx, w.dz, 1, 1, 1, L.face, moodOf(w.sat));
-    } else if (near) for (const w of tr.walkers) { const q = col(w.color); man.add(w.x, Y.walk + Math.abs(Math.sin(w.t * 6)) * 0.07, w.z, 1, 1, 1, w.dx, w.dz, q.r, q.g, q.b); }
+      if (L.bag) { const g = col(L.bag); F.bag.add(w.x, y, w.z, k, k, k, w.dx, w.dz, g.r, g.g, g.b); }
+      F.body.add(w.x, y, w.z, k, k, k, w.dx, w.dz, q.r, q.g, q.b); F.head.add(w.x, y, w.z, k, k, k, w.dx, w.dz, s.r, s.g, s.b);
+      F.hair[L.style].add(w.x, y, w.z, k, k, k, w.dx, w.dz, h.r, h.g, h.b); F.face.add(w.x, y, w.z, k, k, k, w.dx, w.dz, 1, 1, 1, L.face, moodOf(w.sat));
+    } else if (near) for (const w of tr.walkers) { const q = col(w.color), k = w.kid ? .74 : 1; man.add(w.x, Y.walk + Math.abs(Math.sin(w.t * 6)) * 0.07, w.z, k, k, k, w.dx, w.dz, q.r, q.g, q.b); }
     car.end(); truck.end(); man.end(); bus.end(); train.end(); band.end(); for (const b of all) b.end();
   }
 

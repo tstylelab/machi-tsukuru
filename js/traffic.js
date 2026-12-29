@@ -101,12 +101,13 @@ export class Traffic {
     if (this.cars.some(c => c.stop)) { for (const e of this.roads.liveEdges()) for (const d of e.q) for (let k = 0; k < 2; k++) if (d[k].some(c => c.stop && !c.jn)) d[k] = d[k].filter(c => !c.stop); this.cars = this.cars.filter(c => { if (c.stop && !c.jn) { c.gone = true; return false; } return true; }); }
     for (const l of this.transit.lines) if (l.kind === 'bus' && !l.off) { l.gapT = (l.gapT || 0) - dt; if ((n.get(l) || 0) < l.n && l.gapT <= 0 && this.addBus(l)) l.gapT = l.cycle / l.n * 0.8; }
   }
-  /** 消防車・パトカー。サイレンを鳴らして、道のまん中を進む */
+  /** 消防車・パトカー・救急車。サイレンを鳴らして、道のまん中を進む */
   send(kind, from, to, route, T) {
+    if (kind === 'amb') this.special = this.special.filter(p => p.kind !== 'amb' || p.to !== from); // むかえに来た救急車が、そのまま病院へ走る
     const pts = []; route.steps.forEach((st, i) => { const e = this.roads.edges[st.e], n = route.steps.length, S = d => (st.dir ? e.len - d : d); const a = i ? 0 : S(from.s), b = i === n - 1 ? S(to.s) : e.len; for (let s = a; ; s = Math.min(b, s + 6)) { const p = pointAt(e, S(s)); pts.push({ x: p.x, z: p.z }); if (s >= b) break; } });
     const P = pts.filter((p, i) => !i || Math.hypot(p.x - pts[i - 1].x, p.z - pts[i - 1].z) > 0.05); if (P.length < 2) return;
     const cum = [0]; for (let i = 1; i < P.length; i++) cum.push(cum[i - 1] + Math.hypot(P[i].x - P[i - 1].x, P[i].z - P[i - 1].z));
-    this.special.push({ kind, poly: { pts: P, cum, len: cum[cum.length - 1] }, t: 0, T: Math.max(1, T), x: P[0].x, z: P[0].z, dx: 1, dz: 0 }); if (this.special.length > 12) this.special.shift();
+    this.special.push({ kind, to, poly: { pts: P, cum, len: cum[cum.length - 1] }, t: 0, T: Math.max(1, T), x: P[0].x, z: P[0].z, dx: 1, dz: 0 }); if (this.special.length > 12) this.special.shift();
   }
 
   /** 右に曲がる前は中央よりの車線、左に曲がる前は歩道よりの車線 */
@@ -224,17 +225,18 @@ export class Traffic {
   }
 
   // ---- 歩く人 ----
-  addWalker() {
+  addWalker(school) { // school=子どもが外にいる時間
     const L = this.lots.list;
     if (!L.length) return;
     const l = L[Math.floor(Math.random() * L.length)];
     if (!l.b || l.b.build < 1) return;
     const e = this.roads.edges[l.e];
     if (!e) return;
-    this.walkers.push({
+    const kid = school && l.zone === 1 && l.b.edu > 0 && Math.random() < 0.3;
+    this.walkers.push({ kid,
       e: e.id, s: l.s, way: Math.random() < 0.5 ? 1 : -1, side: Math.random() < 0.5 ? 1 : -1, v: 1.1 + Math.random() * 0.6,
       left: 60 + Math.random() * 200, t: Math.random() * 6, color: [0xc94f4f, 0x3f6fb0, 0xf0ede4, 0x4a4f57, 0x7fa36b, 0xe0a63c, 0x8a6bb0][Math.floor(Math.random() * 7)], x: 0, z: 0, dx: 1, dz: 0, to: null,
-      look: newLook(), name: NAMES[Math.floor(Math.random() * NAMES.length)], home: l.zone === 1 ? l : null, sat: (l.zone === 1 ? l.b.sat : 60) + Math.random() * 14 - 7,
+      look: newLook(kid), name: NAMES[Math.floor(Math.random() * NAMES.length)], home: l.zone === 1 ? l : null, sat: (l.zone === 1 ? l.b.sat : 60) + Math.random() * 14 - 7,
     });
   }
   walk(dt) {
@@ -271,9 +273,11 @@ export class Traffic {
     return o;
   }
   /** 人口と時間に合わせて、歩く人の数をととのえる */
-  tuneWalkers(pop, hour) {
+  tuneWalkers(pop, hour, keep) { // keep=いま乗っている（見ている）人
+    if (hour >= 18 || hour < 6) for (const w of this.walkers) if (w.kid && w !== keep) w.left = Math.min(w.left, Math.random() * 5); // 夜は、子どもは家に帰る
     const day = hour >= 7 && hour <= 20 ? 1 : 0.25;
-    const goal = Math.min(this.maxWalk, pop * 0.12 * day);
-    for (let i = 0; i < 6 && this.walkers.length < goal; i++) this.addWalker();
+    const goal = Math.min(this.maxWalk, pop * 0.12) * day;
+    for (let i = 0; i < 2 && this.walkers.length > goal + 2; i++) { const w = this.walkers[Math.floor(Math.random() * this.walkers.length)]; if (w !== keep) w.left = Math.min(w.left, 1); } // 夜は、だんだん家に帰る
+    for (let i = 0; i < 6 && this.walkers.length < goal; i++) this.addWalker(hour >= 6 && hour < 17);
   }
 }

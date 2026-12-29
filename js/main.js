@@ -105,7 +105,7 @@ W.step = (dt, now = performance.now()) => {
   const go = W.playing && W.speed ? dt * W.speed : 0;
   if (go) { city.advance(go); tr.update(go); }
   slowT += dt;
-  if (slowT > 0.25) { slowT = 0; tr.tuneCars(); if (go) tr.tuneBuses(0.25 * W.speed); tr.tuneWalkers(city.pop, city.hour); ui.refresh(); }
+  if (slowT > 0.25) { slowT = 0; tr.tuneCars(); if (go) tr.tuneBuses(0.25 * W.speed); tr.tuneWalkers(city.pop, city.hour, view.ride && view.ride.car); ui.refresh(); }
   if (seen.ground !== ground.version) { seen.ground = ground.version; view.updateTerrain(); seen.nature = seen.land = -1; natureT = 0; }
   if (seen.road !== roads.version) { seen.road = roads.version; view.setRoads(roads); seen.nature = -1; }
   { const p = roads.airport ? roads.airport.version : 0; if (seen.port !== p) { seen.port = p; view.setAirport(roads.airport); seen.nature = -1; } }
@@ -117,7 +117,7 @@ W.step = (dt, now = performance.now()) => {
   }
   if (seen.nature <= 0 && now - natureT > 600) { seen.nature = 1; natureT = now; view.placeNature(roads, lots, W.transit); }
   if (seen.land !== roads.land.version || seen.landMode !== view.landMode) { seen.land = roads.land.version; seen.landMode = view.landMode; view.setLand(roads.land, view.landMode); }
-  if (now - heatT > 1200) { heatT = now; if (view.heat) view.setHeat(true); if (view.layer === 'air') view.setAir(city.air); if (view.layer === 'trash' || view.layer === 'safe') lots.version++; }
+  if (now - heatT > 1200) { heatT = now; if (view.heat) view.setHeat(true); if (view.layer === 'air') view.setAir(city.air); if (view.layer === 'trash' || view.layer === 'safe' || view.layer === 'edu') lots.version++; }
   if (go) alive += go;
   if (month !== city.month) { month = city.month; view.season(month); }
   saveT += dt;

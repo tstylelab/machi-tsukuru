@@ -114,3 +114,10 @@ table { width: 100%; border-collapse: collapse; font-size: 15px; } td { padding:
 #hud::before { content: ''; position: fixed; inset: 0; background: #0b0e12; opacity: 0; pointer-events: none; transition: opacity .35s; } body.tunnel #hud::before { opacity: .985; }
 .options .wide { flex: 0 0 100%; text-align: center; white-space: normal; } .options > span:not(.wide):has(~ .wide) { flex: 0 1 auto; }
 @media (orientation: portrait) { .options > span:not(.wide):has(~ .wide) { flex: 0 0 100%; text-align: center; white-space: normal; } }
+/* 街の記録のグラフ */
+#sign { cursor: pointer; } .veil section:has(.graphs), .veil section:has(.gt) { width: min(860px, 100%); }
+.graphs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px 22px; margin-top: 14px; } .ghead { display: flex; align-items: baseline; gap: 10px; white-space: nowrap; font-variant-numeric: tabular-nums; } .ghead span { font-size: 14px; color: var(--sub); } .ghead b { font-size: 19px; } .ghead small { font-size: 12px; color: var(--sub); margin-left: auto; font-weight: 500; }
+.gcard svg { width: 100%; height: auto; fill: none; touch-action: pan-y; cursor: crosshair; border-radius: 8px; } .gcard text { font-size: 11px; font-weight: 500; fill: var(--sub); } .g1 { stroke: var(--line); stroke-width: 1; } .g0 { stroke: #9aa1a9; stroke-width: 1; }
+.gl { stroke: var(--sign); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; } .gd { fill: var(--sign); stroke: var(--paper); stroke-width: 2; } .gh { stroke: var(--sub); stroke-width: 1; } .gnote { color: var(--sub); font-size: 13px !important; }
+.gtw { overflow-x: auto; margin-top: 12px; } .gt th { font-size: 13px; color: var(--sub); text-align: right; padding: 4px 0 4px 14px; white-space: nowrap; } .gt td { text-align: right; padding-left: 14px; white-space: nowrap; font-variant-numeric: tabular-nums; } .gt th:first-child, .gt td:first-child { text-align: left; padding-left: 0; }
+@media (max-width: 700px) { .graphs { grid-template-columns: minmax(0, 1fr); } }

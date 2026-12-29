@@ -27,6 +27,8 @@ const TRUCK = [.01, .01, .01, .02, .03, .05, .06, .07, .08, .1, .1, .09, .06, .0
 const SAMPLES = 110;                   // 1時間に「代表」として動かす移動の数
 
 const NEIGHBOR = 600;                   // となり町から分けてもらえる電気と水（何人ぶんか）
+const CHILD = 0.1;                       // 小中学校に通う子どもの割合
+export const HIST = 240;                 // グラフに残す記録（240か月＝20年）
 const FIRE_H = 20;                       // 火事になってから、もえ落ちるまでの時間
 const FIRE_POP = 500;                    // この人口から、火事やどろぼうが起きる
 export const PC = 50, PW = (HALF * 2) / PC; // 空気のよごれを調べるマス（50×50、1マス40m）
@@ -68,6 +70,7 @@ export class City {
     this.power = { need: 0, have: NEIGHBOR, ok: 1 }; this.water = { need: 0, have: NEIGHBOR, ok: 1 };
     this.trash = { need: 0, have: NEIGHBOR, ok: 1 }; this.grace2 = 0; // grace2=この月までは、ゴミ・火事・どろぼうの心配がない（前の版の街のため）
     this.vacs = 0; this.vacMap = new Uint8Array(PC * PC); this.transit = null; this.onSend = () => {};
+    this.grace3 = 0; this.ill = []; this.hist = []; this.town = 0; this.uni = 0; // grace3=この月までは、学校と病院がなくてもこまらない
     this.darkShare = 0;
     this.onSay = () => {}; this.onTrip = () => {}; this.onGoal = () => {}; this.onBuild = () => {};
     this.scan();
@@ -98,7 +101,7 @@ export class City {
     this.empty = { 1: [], 2: [], 3: [] };
     this.count = { 1: 0, 2: 0, 3: 0, 4: 0 };
     const fill = this.jobs.fill || 0, P = { need: 0, have: NEIGHBOR }, Q = { need: 0, have: NEIGHBOR }, G = { need: 0, have: NEIGHBOR };
-    this.vacs = 0; this.vacMap.fill(0); this.joyful = 0;
+    this.vacs = 0; this.vacMap.fill(0); this.joyful = 0; this.uni = 0;
     this.fac = []; this.run = []; this.facKeep = 0; // fac=全部の施設、run=今動いている施設
     for (const l of this.lots.list) {
       if (!l.zone) continue;
@@ -109,7 +112,7 @@ export class City {
       const on = this.connected(l);
       if (l.zone === 4) {
         const F = FAC[l.f]; this.fac.push(l); this.facKeep += F.keep; if (!running(l)) continue;
-        this.run.push(l); if (F.happy) this.joyful++;
+        this.run.push(l); if (F.happy) this.joyful++; if (F.uni && on && this.uni < 2) this.uni++;
         if (on) { P.have += F.power || 0; Q.have += F.water || 0; G.have += F.trash || 0; }
         continue;
       }
@@ -193,6 +196,45 @@ export class City {
   }
 
   get port() { return this.roads.airport || null; }
+  get calm3() { return this.month < this.grace3; }
+
+  // ---------- 学校と病院 ----------
+  /** どの家が、どの学校と病院に通うか。近くて、すいている所をえらぶ。edu・med は通いやすさ（0〜1） */
+  serve() {
+    this.town = clamp((this.pop - 800) / 4200, 0, 1); // 街が大きくなるほど、ないとこまる
+    const on = this.run.filter(l => this.connected(l)), S = on.filter(l => FAC[l.f].pupils), H = on.filter(l => FAC[l.f].care);
+    for (const l of this.fac) l.b.load = 0;
+    const pick = (l, list, n) => {
+      let best = 0, who = null;
+      for (const f of list) { const r = FAC[f.f].r, d = Math.hypot(f.x - l.x, f.z - l.z); if (d >= r) continue; const v = (1 - d / r * 0.35) / Math.max(1, f.b.full); if (v > best) { best = v; who = f; } }
+      if (who) who.b.load += n; return best;
+    };
+    let ne = 0, nm = 0, all = 0; this.noEdu = this.noMed = null;
+    for (const l of this.lots.list) {
+      const b = l.b; if (!b || l.zone !== 1 || b.build < 1) continue;
+      b.edu = pick(l, S, b.occ * CHILD); b.med = pick(l, H, b.occ); if (b.vac) continue;
+      all += b.occ; if (b.edu < 0.3) { ne += b.occ; if (!this.noEdu || b.occ > this.noEdu.b.occ) this.noEdu = l; } if (b.med < 0.3) { nm += b.occ; if (!this.noMed || b.occ > this.noMed.b.occ) this.noMed = l; }
+    }
+    this.lackEdu = all ? ne / all : 0; this.lackMed = all ? nm / all : 0;
+    for (const l of [...S, ...H]) { const F = FAC[l.f], v = l.b.load / (F.pupils || F.care); l.b.full += (v - l.b.full) * 0.4; }
+  }
+  /** 具合の悪い人が出たら、消防署の救急車がむかえに行き、病院へ運ぶ */
+  sick() {
+    const by = f => this.run.filter(l => f(FAC[l.f]) && this.connected(l)), late = l => { if (l.b) l.b.sat = Math.max(0, l.b.sat - 9); };
+    for (const q of this.ill) {
+      if (--q.t > 0) continue; q.end = true;
+      if (!q.l.alive || !q.l.b) continue;
+      if (q.go) { q.l.b.sat = Math.min(100, q.l.b.sat + 5); this.say('救急車が病院へ運んでくれて、元気になりました！', q.l, 'good', 50, 'cured'); continue; }
+      const t = this.send('amb', q.l, by(F => F.care), true);
+      if (t == null) { late(q.l); this.say('救急車が来たのに、運べる病院がないよ…', q.l, 'bad', 60, 'nohosp'); } else { q.go = true; q.end = false; q.t = Math.ceil(t / HOUR_SEC) + 1; }
+    }
+    this.ill = this.ill.filter(q => !q.end);
+    if (this.calm3 || this.pop < 1500 || this.ill.length > 2 || Math.random() > Math.min(0.06, 0.012 + this.pop * 1e-6)) return;
+    const l = this.bags.home.pick(); if (!l || !l.b || l.b.fire || this.ill.some(q => q.l === l)) return;
+    const t = this.send('amb', l, by(F => F.fire));
+    if (t == null) { late(l); this.say('具合が悪いのに、救急車が来ないよ。消防署から出るんだって', l, 'bad', 90, 'noamb'); } else this.ill.push({ l, t: Math.ceil(t / HOUR_SEC) + 1, go: false });
+  }
+
   get calm() { return this.month < this.grace2; }
 
   // ---------- ゴミ・火事・どろぼう ----------
@@ -226,15 +268,15 @@ export class City {
     for (const l of this.lots.list) if (l.b && l.zone !== 4) { const e = R.edges[l.e]; l.b.far = !e || Math.min(T[e.a] + l.s / this.rush(e, 0), T[e.b] + (e.len - l.s) / this.rush(e, 1)) > max; }
   }
   /** 一番早く着ける車を出す。かかる秒数を返す（行けない時は null） */
-  send(kind, l, list) {
+  send(kind, l, list, back) { // back=家から施設へ向かう時
     let best = null;
     for (const s of list.sort((a, b) => Math.hypot(a.x - l.x, a.z - l.z) - Math.hypot(b.x - l.x, b.z - l.z)).slice(0, 3)) {
-      const r = this.roads.route({ e: s.e, s: s.s }, { e: l.e, s: l.s }); if (!r) continue;
-      let t = 0; r.steps.forEach((k, i) => { const e = this.roads.edges[k.e]; let len = e.len; if (r.steps.length === 1) len = Math.abs(s.s - l.s); else if (i === 0) len = k.dir ? s.s : e.len - s.s; else if (i === r.steps.length - 1) len = k.dir ? e.len - l.s : l.s; t += len / this.rush(e, k.dir) + 0.6; });
+      const p = back ? l : s, q = back ? s : l, r = this.roads.route({ e: p.e, s: p.s }, { e: q.e, s: q.s }); if (!r) continue;
+      let t = 0; r.steps.forEach((k, i) => { const e = this.roads.edges[k.e]; let len = e.len; if (r.steps.length === 1) len = Math.abs(p.s - q.s); else if (i === 0) len = k.dir ? p.s : e.len - p.s; else if (i === r.steps.length - 1) len = k.dir ? e.len - q.s : q.s; t += len / this.rush(e, k.dir) + 0.6; });
       if (!best || t < best.t) best = { t, r, s };
     }
     if (!best) return null;
-    this.onSend(kind, best.s, l, best.r, best.t); return best.t;
+    this.onSend(kind, back ? l : best.s, back ? best.s : l, best.r, best.t); return best.t;
   }
   ignite(l, quiet) {
     const b = l.b; b.fire = FIRE_H; this.lots.version++;
@@ -382,6 +424,8 @@ export class City {
     this.reach();
     this.fires();
     this.crime();
+    this.serve();
+    this.sick();
     this.smoke();
     this.live();
     this.grow();
@@ -397,7 +441,7 @@ export class City {
     const tax = (t, k) => (t > 9 ? -(t - 9) * k : (9 - t) * k * 0.5);
     const spare = (J.total - W) / Math.max(80, W * 0.35);
     this.want = {
-      home: clamp(0.12 + spare * 0.7 + (this.sat - 58) / 90 + tax(this.tax.home, 0.05), -1, 1),
+      home: clamp(0.12 + spare * 0.7 + (this.sat - 58) / 90 + tax(this.tax.home, 0.05) + this.uni * 0.03, -1, 1),
       shop: clamp((this.pop * 0.17 + 6 + (this.port ? this.port.tour : 0) - J.shop) / (this.pop * 0.05 + 10) + tax(this.tax.shop, 0.07) - (this.pop > 200 && J.fill < 0.8 ? (0.8 - J.fill) * 3 : 0), -1, 1),
       factory: clamp((this.pop * 0.25 + 26 - J.factory) / (this.pop * 0.07 + 20) + tax(this.tax.factory, 0.07) - (this.pop > 200 && J.fill < 0.8 ? (0.8 - J.fill) * 3 : 0), -1, 1),
     };
@@ -426,13 +470,15 @@ export class City {
           joy: this.joy(l),
           trash: -clamp((b.trash - 15) * 0.32, 0, 24),
           crime: -clamp(this.risk(l, b.cover = this.cover(l)) * 16, 0, 16),
+          school: b.edu * 5 - (this.calm3 ? 0 : this.town * (1 - b.edu) * 7),
+          care: b.med * 5 - (this.calm3 ? 0 : this.town * (1 - b.med) * 7),
           vac: -Math.min(9, this.vacMap[cell(l.x, l.z)] * 2.2),
           crowd: -clamp((b.crush - 1.25) * 13, 0, 15),
           near: this.transit ? this.transit.access(l) * 6 : 0,
           plane: this.port && this.port.on ? -this.port.noise(l.x, l.z) : 0,
         };
         const w = b.why;
-        const goal = on ? clamp(74 + w.tax + w.jam + w.job + w.shop + w.noise + w.power + w.water + w.air + w.joy + w.trash + w.crime + w.vac + w.crowd + w.near + w.plane, 0, 100) : 5;
+        const goal = on ? clamp(74 + w.tax + w.jam + w.job + w.shop + w.noise + w.power + w.water + w.air + w.joy + w.trash + w.crime + w.vac + w.crowd + w.near + w.plane + w.school + w.care, 0, 100) : 5;
         b.sat += (goal - b.sat) * 0.12;
         if (b.vac) { // 空き家：住みやすくなると、また人が入る
           b.occ = 0; b.empty++;
@@ -522,8 +568,8 @@ export class City {
     const J = this.jobs;
     const r = {
       home: this.pop * 3000 * this.tax.home,
-      shop: J.shop * J.fill * 3600 * this.tax.shop * (1 - this.darkShare * 0.6),
-      factory: J.factory * J.fill * 4200 * this.tax.factory * (1 - this.darkShare * 0.6),
+      shop: J.shop * J.fill * 3600 * this.tax.shop * (1 - this.darkShare * 0.6) * (1 + this.uni * 0.06),
+      factory: J.factory * J.fill * 4200 * this.tax.factory * (1 - this.darkShare * 0.6) * (1 + this.uni * 0.06),
       road: -this.roadKeep(),
       service: -this.pop * 14000,
       fac: -this.facKeep,
@@ -543,6 +589,7 @@ export class City {
     const r = this.budget();
     this.money += r.total;
     this.last = r;
+    this.hist.push([this.pop, Math.round(this.money / MAN), Math.round(this.sat), Math.round(r.total / MAN)]); if (this.hist.length > HIST) this.hist.shift();
     if (this.money < 0) {
       if (this.pop < 60 && this.loan >= this.loanMax) {
         this.money = 1 * OKU;
@@ -582,6 +629,14 @@ export class City {
       if (this.calm) { if (v > 1 || (this.pop > FIRE_POP && !this.fac.some(l => l.f === 'engine'))) this.say('もうすぐゴミ集めと消防が必要になるよ。「施設」で用意しよう', null, 'bad', 40, 'grace2'); }
       else if (v > 1) this.say('ゴミを集めに来てくれないよ！「施設」でゴミ処理場をふやそう', null, 'bad', 44, 'trash');
       else if (v > 0.9) this.say('ゴミ処理場が、もうすぐいっぱいになりそう', null, 'bad', 70, 'trash2');
+    }
+    if (this.hour === 11 && this.pop > 1500) {
+      const S = this.fac.filter(l => FAC[l.f].pupils), H = this.fac.filter(l => FAC[l.f].care), full = L => L.find(l => l.b.full > 1.15);
+      if (this.calm3) { if (this.lackEdu > 0.3 || this.lackMed > 0.3) this.say('もうすぐ学校と病院が必要になるよ。「施設」で用意しよう', null, 'bad', 60, 'grace3'); }
+      else if (this.month % 2 ? this.lackEdu > 0.2 : !(this.lackMed > 0.2) && this.lackEdu > 0.2) this.say('子どもが通える学校が、近くにほしいな', this.noEdu, 'bad', 70, 'school');
+      else if (this.lackMed > 0.2) this.say('近くに病院がなくて、心配だな', this.noMed, 'bad', 70, 'care');
+      else if (full(S)) this.say('学校の教室が、いっぱいだよ！', full(S), 'bad', 90, 'school2');
+      else if (full(H)) this.say('病院がこんでいて、なかなかみてもらえないよ', full(H), 'bad', 90, 'care2');
     }
     if (this.hour % 6 === 1) {
       const calm = this.month < this.grace, word = calm ? 'もうすぐ電気と水が足りなくなるよ。「施設」で用意しよう' : null;
