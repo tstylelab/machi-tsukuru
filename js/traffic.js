@@ -1,5 +1,6 @@
 // 目に見える車と歩く人。前の車との間をあけ、赤信号で止まり、こむと本当に列ができる
 import { ROAD, pointAt } from './roads.js';
+import { newLook } from './people.js';
 
 const CAR_LEN = 4.6, TRUCK_LEN = 7.2, GAP = 1.8, ACC = 3.2, BRAKE = 5;
 const CYCLE = 20; // 信号の1周（秒）
@@ -198,6 +199,7 @@ export class Traffic {
     this.walkers.push({
       e: e.id, s: l.s, way: Math.random() < 0.5 ? 1 : -1, side: Math.random() < 0.5 ? 1 : -1, v: 1.1 + Math.random() * 0.6,
       left: 60 + Math.random() * 200, t: Math.random() * 6, color: [0xc94f4f, 0x3f6fb0, 0xf0ede4, 0x4a4f57, 0x7fa36b, 0xe0a63c, 0x8a6bb0][Math.floor(Math.random() * 7)], x: 0, z: 0, dx: 1, dz: 0, to: null,
+      look: newLook(), name: NAMES[Math.floor(Math.random() * NAMES.length)], home: l.zone === 1 ? l : null, sat: (l.zone === 1 ? l.b.sat : 60) + Math.random() * 14 - 7,
     });
   }
   walk(dt) {

@@ -2,6 +2,9 @@
 import { ROAD } from './roads.js';
 import { KIND, FAC, ZONE_NAME } from './buildings.js';
 import { isWater } from './terrain.js';
+import { moodOf, portrait } from './people.js';
+
+const WHY = { tax: '住民税', jam: '道のこみぐあい', job: '仕事の少なさ', shop: 'お店の少なさ', noise: '大通りの音', power: '停電', water: '断水', air: '空気のよごれ', joy: '公園や神社' };
 import { GOALS } from './sim.js';
 import * as store from './save.js';
 
@@ -196,7 +199,7 @@ export class UI {
   }
   cancelOp() { this.op = null; if (!this.bend) { this.plan = null; this.W.view.showPlan(null); } $('tag').hidden = true; }
   pan(x0, y0, x1, y1) {
-    const V = this.W.view, a = V.ground(x0, y0), b = V.ground(x1, y1);
+    const V = this.W.view, a = V.ground(x0, y0), b = V.ground(x1, y1); V.follow = null;
     if (!a || !b) return;
     const m = V.cam.dist * 0.5, k = v => Math.max(-m, Math.min(m, v));
     V.want.x += k(a.x - b.x); V.want.z += k(a.z - b.z);
@@ -204,7 +207,7 @@ export class UI {
   }
   zoomAt(f, x, y) {
     const V = this.W.view, w = V.want, d0 = w.dist, g = V.ground(x, y);
-    w.dist = Math.max(45, Math.min(1500, d0 * f));
+    w.dist = Math.max(9, Math.min(1500, d0 * f));
     if (g) { const k = 1 - w.dist / d0; w.x += (g.x - w.x) * k; w.z += (g.z - w.z) * k; }
   }
 
@@ -329,6 +332,8 @@ export class UI {
     if (this.tool !== 'look') return;
     // 車が近くにあれば車を選ぶ
     let best = null, bd = 30;
+    if (V.cam.dist < 320) for (const p of W.traffic.walkers) { const s = V.screen(p.x, 1, p.z), d = Math.hypot(s.x - x, s.y - y); if (s.ok && d < Math.max(24, Math.min(bd, 900 / V.cam.dist)) && d < bd) { bd = d; best = p; } }
+    if (best) return this.showWalker(best);
     if (V.cam.dist < 700) for (const c of W.traffic.cars) { const s = V.screen(c.x, 1, c.z), d = Math.hypot(s.x - x, s.y - y); if (s.ok && d < bd) { bd = d; best = c; } }
     if (best) return this.showCar(best);
     const hit = this.pickBuilding(x, y) || W.lots.at(g.x, g.z), e = W.roads.nearestEdge(g.x, g.z, 9);
@@ -405,8 +410,8 @@ export class UI {
   }
 
   // ---------- 説明カード ----------
-  showCard(html) { const c = $('card'); c.innerHTML = `<button class="x" aria-label="閉じる">×</button>${html}`; c.hidden = false; c.querySelector('.x').onclick = () => this.closeCard(); }
-  closeCard() { this.card = null; $('card').hidden = true; }
+  showCard(html) { if (!this.card || !this.card.walker) this.W.view.follow = null; const c = $('card'); c.innerHTML = `<button class="x" aria-label="閉じる">×</button>${html}`; c.hidden = false; c.querySelector('.x').onclick = () => this.closeCard(); }
+  closeCard() { this.W.view.follow = null; this.card = null; $('card').hidden = true; }
   showLot(l) {
     this.card = { lot: l };
     const C = this.W.city, b = l.b;
@@ -423,8 +428,7 @@ export class UI {
       h += `<dl><dt>${home ? '住んでいる人' : '働いている人'}</dt><dd>${Math.round(b.occ)} / ${K.cap}人</dd><dt>満足度</dt><dd class="${b.sat < 45 ? 'bad' : 'good'}">${Math.round(b.sat)}</dd>`;
       if (home) {
         if (b.min) h += `<dt>会社までの時間</dt><dd>約${Math.max(1, Math.round(b.min))}分</dd>`;
-        const N = { tax: '住民税', jam: '道のこみぐあい', job: '仕事の少なさ', shop: 'お店の少なさ', noise: '大通りの音', power: '停電', water: '断水', air: '空気のよごれ', joy: '公園や神社' };
-        for (const k in b.why || {}) { const v = Math.round(b.why[k]); if (v) h += `<dt>・${N[k]}</dt><dd class="${v < 0 ? 'bad' : 'good'}">${v > 0 ? '+' : ''}${v}</dd>`; }
+        for (const k in b.why || {}) { const v = Math.round(b.why[k]); if (v) h += `<dt>・${WHY[k]}</dt><dd class="${v < 0 ? 'bad' : 'good'}">${v > 0 ? '+' : ''}${v}</dd>`; }
       }
       h += '</dl>';
       const ex = C.explain(l), g = C.canGrow(l);
@@ -448,6 +452,18 @@ export class UI {
   carText(c) {
     const place = p => (p.outside ? 'となり町' : p.b && p.zone ? KIND[p.zone][p.b.lv].name : '街の中');
     return { go: `会社へ（${place(c.to)}）`, back: '家に帰るところ', shop: `買い物へ（${place(c.to)}）`, truck: `荷物を運ぶ（${place(c.to)}へ）` }[c.kind];
+  }
+  /** 歩いている人：顔と今の気持ち */
+  showWalker(p) {
+    const V = this.W.view, m = moodOf(p.sat), b = p.home && p.home.b; let word = ['この街はくらしやすいな！', 'まあまあかな', 'こまったなあ…'][m];
+    if (m === 2 && b && b.why) { const k = Object.keys(b.why).sort((a, c) => b.why[a] - b.why[c])[0]; if (b.why[k] < -3) word = `「${WHY[k]}」でこまっている…`; }
+    this.card = { walker: p };
+    this.showCard(`<div class="who"><canvas id="face" width="168" height="168"></canvas><div><h3>${p.name}さん</h3><p class="${['good', '', 'bad'][m]}">${['にこにこ', 'ふつう', 'こまり顔'][m]}</p><p>${word}</p></div></div><div class="row"><button class="btn main" id="wF">${V.follow === p ? 'はなれる' : '近くで見る'}</button></div>`);
+    portrait($('face'), p.look, m);
+    $('wF').onclick = () => {
+      if (V.follow === p) { V.follow = null; V.want.dist = 160; V.want.tilt = 0; } else { V.follow = p; V.want.dist = 9; V.want.tilt = -0.1; const y = Math.atan2(p.dx, p.dz) + 0.35; V.want.yaw = V.cam.yaw + Math.atan2(Math.sin(y - V.cam.yaw), Math.cos(y - V.cam.yaw)); }
+      this.showWalker(p);
+    };
   }
   showCar(c) {
     this.card = { car: c };
@@ -496,7 +512,7 @@ export class UI {
     for (const [id, u] of [['uP', C.power], ['uW', C.water]]) { const v = Math.round(u.need / u.have * 100), e = $(id); e.textContent = v > 100 ? '足りない！' : v + '%'; e.className = v > 100 ? 'bad' : v > 88 ? 'warn' : 'good'; }
     this.goal();
     const k = this.card;
-    if (k && !$('card').matches(':active')) { if (k.area) this.showArea(k.area); else if (k.car) { if (k.car.gone) this.closeCard(); else this.showCar(k.car); } else if (k.lot) { if (k.lot.alive) this.showLot(k.lot); else this.closeCard(); } else if (k.road) { if (this.W.roads.edges[k.road.id] === k.road) this.showRoad(k.road); else this.closeCard(); } }
+    if (k && !$('card').matches(':active')) { if (k.area) this.showArea(k.area); else if (k.walker) { if (k.walker.gone) this.closeCard(); } else if (k.car) { if (k.car.gone) this.closeCard(); else this.showCar(k.car); } else if (k.lot) { if (k.lot.alive) this.showLot(k.lot); else this.closeCard(); } else if (k.road) { if (this.W.roads.edges[k.road.id] === k.road) this.showRoad(k.road); else this.closeCard(); } }
   }
   goal() {
     const { city: C, roads: R, lots: L } = this.W;

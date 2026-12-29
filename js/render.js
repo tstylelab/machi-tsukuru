@@ -5,6 +5,7 @@ import { ROAD, pointAt } from './roads.js';
 import { LOT_W, LOT_D } from './buildings.js';
 import { TILE, NT } from './land.js';
 import { PC } from './sim.js';
+import { peopleParts, moodOf } from './people.js';
 
 const Y = { field: 0.05, pad: 0.09, walk: 0.13, road: 0.17, mark: 0.21, shade: 0.27, heat: 0.3, plan: 0.5 };
 const C = h => new THREE.Color(h);
@@ -296,6 +297,7 @@ export class View {
       truck: new Batch(this, truck.build(), V, { shade: true, cap: 128 }),
       man: new Batch(this, man.build(), V, { shade: true, cap: 128 }),
     };
+    this.folk = peopleParts(this, Batch, Geo, V);
   }
 
   // ---------- 田んぼと木 ----------
@@ -660,8 +662,17 @@ export class View {
       B.add(k.x - k.dx * L / 2, Y.road, k.z - k.dz * L / 2, t ? 2.2 : 1.75, t ? 3 : 1.5, L, k.dx, k.dz, q.r, q.g, q.b);
     }
     const near = this.cam.dist < 700 || this.ride;
-    if (near) for (const w of tr.walkers) { const q = col(w.color); man.add(w.x, Y.walk + Math.abs(Math.sin(w.t * 6)) * 0.07, w.z, 1, 1, 1, w.dx, w.dz, q.r, q.g, q.b); }
-    car.end(); truck.end(); man.end();
+    // 近い時だけ、顔・髪型つきの人にかえる
+    const F = this.folk, all = [F.body, F.head, F.face, ...F.hair], close = near && (this.cam.dist < 130 || this.ride), P = this.camera.position;
+    for (const b of all) b.begin();
+    if (close) for (const w of tr.walkers) {
+      const L = w.look, y = Y.walk + Math.abs(Math.sin(w.t * 6)) * 0.05, q = col(w.color), far = Math.hypot(w.x - P.x, w.z - P.z) > 190;
+      if (far) { man.add(w.x, y, w.z, 1, 1, 1, w.dx, w.dz, q.r, q.g, q.b); continue; }
+      const s = col(L.skin), h = col(L.style === 3 ? L.hat : L.hair);
+      F.body.add(w.x, y, w.z, 1, 1, 1, w.dx, w.dz, q.r, q.g, q.b); F.head.add(w.x, y, w.z, 1, 1, 1, w.dx, w.dz, s.r, s.g, s.b);
+      F.hair[L.style].add(w.x, y, w.z, 1, 1, 1, w.dx, w.dz, h.r, h.g, h.b); F.face.add(w.x, y, w.z, 1, 1, 1, w.dx, w.dz, 1, 1, 1, L.face, moodOf(w.sat));
+    } else if (near) for (const w of tr.walkers) { const q = col(w.color); man.add(w.x, Y.walk + Math.abs(Math.sin(w.t * 6)) * 0.07, w.z, 1, 1, 1, w.dx, w.dz, q.r, q.g, q.b); }
+    car.end(); truck.end(); man.end(); for (const b of all) b.end();
   }
 
   // ---------- 空の色と明るさ ----------
@@ -682,7 +693,9 @@ export class View {
   // ---------- カメラ ----------
   move(dt) {
     const c = this.cam, w = this.want, k = 1 - Math.exp(-dt * 14);
-    w.dist = Math.max(45, Math.min(1500, w.dist)); w.x = Math.max(-1050, Math.min(1050, w.x)); w.z = Math.max(-1000, Math.min(1000, w.z));
+    const fo = this.follow;
+    if (fo) { if (fo.gone || r0(this)) this.follow = null; else { w.x = fo.x; w.z = fo.z; } }
+    w.dist = Math.max(9, Math.min(1500, w.dist)); w.x = Math.max(-1050, Math.min(1050, w.x)); w.z = Math.max(-1000, Math.min(1000, w.z));
     w.tilt = Math.max(-0.45, Math.min(0.8, w.tilt));
     for (const f of ['x', 'z', 'dist', 'yaw', 'tilt']) c[f] += (w[f] - c[f]) * k;
     const cam = this.camera, r = this.ride;
@@ -695,11 +708,11 @@ export class View {
       else { cam.position.set(cx - fx * 12, 5.2 + r.up * 8, cz - fz * 12); cam.lookAt(cx + fx * 8, 1.6, cz + fz * 8); }
       cam.near = 0.4;
     } else {
-      const pitch = Math.max(0.2, Math.min(1.5, lerp(0.62, 1.05, smooth(100, 1300, c.dist)) + c.tilt));
-      cam.position.set(c.x + Math.sin(c.yaw) * Math.cos(pitch) * c.dist, Math.sin(pitch) * c.dist, c.z + Math.cos(c.yaw) * Math.cos(pitch) * c.dist);
-      cam.lookAt(c.x, 0, c.z);
-      cam.near = Math.max(1, c.dist * 0.06);
-      const g = heightAt(cam.position.x, cam.position.z) + 8; if (cam.position.y < g) cam.position.y = g;
+      const pitch = Math.max(0.2, Math.min(1.5, lerp(lerp(0.3, 0.62, smooth(12, 60, c.dist)), 1.05, smooth(100, 1300, c.dist)) + c.tilt)), up = 1.35 * (1 - smooth(14, 60, c.dist));
+      cam.position.set(c.x + Math.sin(c.yaw) * Math.cos(pitch) * c.dist, Math.sin(pitch) * c.dist + up, c.z + Math.cos(c.yaw) * Math.cos(pitch) * c.dist);
+      cam.lookAt(c.x, up, c.z);
+      cam.near = Math.max(0.6, c.dist * 0.06);
+      const g = heightAt(cam.position.x, cam.position.z) + Math.min(8, c.dist * 0.16); if (cam.position.y < g) cam.position.y = g;
     }
     this.scene.fog.near = r ? 500 : 1300 + c.dist * 0.6; this.scene.fog.far = r ? 2300 : 3300 + c.dist;
     this.fuji.visible = r ? true : pitchSees(cam);
@@ -726,4 +739,5 @@ export class View {
   }
   draw() { this.thin(); this.gl.render(this.scene, this.camera); }
 }
+const r0 = v => !!v.ride;
 function pitchSees(cam) { return cam.position.y < 900; }

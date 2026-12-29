@@ -31,6 +31,7 @@ const ui = W.ui = new UI(W);
 
 W.start = (slot, data, name) => {
   fresh();
+  W.view.follow = null;
   W.slot = slot; W.past = [];
   if (data) store.unpack(W, data); else { W.city.name = name; Object.assign(W.view.want, { x: -640, z: 10, dist: 480, yaw: 0, tilt: 0 }); }
   W.traffic.reset();
