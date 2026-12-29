@@ -1,12 +1,17 @@
 // 道路網：交差点（nodes）と道（edges）。道はすべて「2次ベジェ曲線」で、まっすぐな道はその特別な場合
-import { inMap, isWater, isMountain } from './terrain.js';
+import { inMap, isWater, isMountain, heightAt } from './terrain.js';
 
 // hw=歩道までの半分の幅 / cw=車道の半分の幅 / lanes=中央線から車線までの距離（左側通行）
 // v=すいている時の速さ(m/秒) / cap=1時間に通れる台数の目安（片方向） / cost=1mの値段 / keep=1mの毎月の修理代
 export const ROAD = [
   { name: 'ふつうの道', hw: 5, cw: 3.1, lanes: [1.55], v: 11, cap: 300, cost: 250000, keep: 2500 },
   { name: '大通り', hw: 9, cw: 6.9, lanes: [1.9, 5.2], v: 16, cap: 1150, cost: 700000, keep: 6000 },
+  { name: '高速道路', hw: 8.2, cw: 7.5, lanes: [2.1, 5.4], v: 27, cap: 2600, cost: 1300000, keep: 9000, need: 3000 },
 ];
+export const HIGH = 2;                        // 高速道路の番号。柱の上を通り、ふつうの道とは「坂」でつながる
+export const HIGH_Y = 8.4, HIGH_UP = 6.8;     // 高速道路の高さ。ほかの高速道路や線路と交わる時は、もう1段上（電車の線路と同じ高さのきまり）
+const FLAT = 14, RISE = 8.5, UNDER = 5.6;    // 坂の前の平らな所 / 1m登るのに必要な長さ / 下を車が通れる高さ
+const TUNNEL = 1.8, LINK = 6;                 // トンネルは値段が1.8倍 / 高速道路に入る時の、料金所の手間（秒）
 export const BRIDGE = 4; // 橋は値段が4倍
 
 const dist = (ax, az, bx, bz) => Math.hypot(ax - bx, az - bz);
@@ -40,6 +45,15 @@ function nearestOn(poly, x, z) {
   return best;
 }
 
+/** 高速道路の高さ。両はしの高さ a・b から、坂で高さ h まで登る */
+function deck(a, b, h, len, s) {
+  const la = Math.abs(h - a) * RISE, lb = Math.abs(h - b) * RISE, S = t => (t <= 0 ? 0 : t >= 1 ? 1 : t * t * (3 - 2 * t));
+  if (la && s < FLAT + la) return a + (h - a) * S((s - FLAT) / la);
+  if (lb && s > len - FLAT - lb) return b + (h - b) * S((len - FLAT - s) / lb);
+  return h;
+}
+const slope = (a, h) => (a === h ? 0 : FLAT + Math.abs(h - a) * RISE); // 坂に必要な長さ
+
 export function pointAt(poly, s, out = {}) {
   const { pts, cum } = poly;
   let i = 1;
@@ -49,6 +63,7 @@ export function pointAt(poly, s, out = {}) {
   const f = (s - cum[i - 1]) / l;
   out.dx = (q.x - p.x) / l; out.dz = (q.z - p.z) / l;
   out.x = p.x + (q.x - p.x) * f; out.z = p.z + (q.z - p.z) * f;
+  if (p.y === undefined) out.y = out.dy = 0; else { out.y = p.y + (q.y - p.y) * f; out.dy = (q.y - p.y) / l; }
   return out;
 }
 
@@ -57,9 +72,10 @@ export class Roads {
 
   *liveEdges() { for (const e of this.edges) if (e) yield e; }
 
-  addNode(x, z, outside = false) {
+  /** lvl=高速道路の高さの段（0〜2）。地面にある時は -1 */
+  addNode(x, z, outside = false, lvl = -1) {
     const id = this.nodes.length;
-    this.nodes.push({ id, x, z, edges: [], outside, r: 0, ok: false, signal: null });
+    this.nodes.push({ id, x, z, edges: [], outside, r: 0, ok: false, signal: null, lvl, hi: lvl >= 0, y: lvl >= 0 ? HIGH_Y + lvl * HIGH_UP : 0 });
     return id;
   }
 
@@ -68,16 +84,18 @@ export class Roads {
     const straight = !!opt.straight;
     if (straight) { cx = (A.x + B.x) / 2; cz = (A.z + B.z) / 2; }
     const id = this.edges.length;
-    const poly = sample(A.x, A.z, cx, cz, B.x, B.z, straight);
+    const high = type === HIGH, lvl = high ? opt.lvl || 0 : 0;
+    const poly = sample(A.x, A.z, cx, cz, B.x, B.z, straight && !high);
+    if (high) poly.pts.forEach((p, i) => { p.y = deck(A.y, B.y, HIGH_Y + lvl * HIGH_UP, poly.len, poly.cum[i]); });
     const e = {
       id, a, b, cx, cz, type, straight, fixed: !!opt.fixed, ...poly,
       flow: opt.flow ? opt.flow.slice() : [0, 0], acc: [0, 0], fresh: true,
       x0: Math.min(...poly.pts.map(p => p.x)), x1: Math.max(...poly.pts.map(p => p.x)),
       z0: Math.min(...poly.pts.map(p => p.z)), z1: Math.max(...poly.pts.map(p => p.z)),
-      trimA: 0, trimB: 0, water: 0,
+      trimA: 0, trimB: 0, water: 0, lvl,
       q: [[[], []], [[], []]], pend: [[0, 0], [0, 0]],
     };
-    for (let s = 2.5; s < e.len; s += 5) { const p = pointAt(e, s); if (isWater(p.x, p.z)) e.water += 5; }
+    if (!high) for (let s = 2.5; s < e.len; s += 5) { const p = pointAt(e, s); if (isWater(p.x, p.z)) e.water += 5; }
     this.edges.push(e);
     A.edges.push(id); B.edges.push(id);
     return e;
@@ -98,35 +116,140 @@ export class Roads {
 
   splitEdge(id, t, x, z) {
     const e = this.edges[id], A = this.nodes[e.a], B = this.nodes[e.b];
-    const n = this.addNode(x, z);
+    const n = this.addNode(x, z, false, e.type === HIGH ? e.lvl : -1);
     const c1x = A.x + (e.cx - A.x) * t, c1z = A.z + (e.cz - A.z) * t;
     const c2x = e.cx + (B.x - e.cx) * t, c2z = e.cz + (B.z - e.cz) * t;
     this.removeEdge(id);
-    const opt = { straight: e.straight, fixed: e.fixed, flow: e.flow };
+    const opt = { straight: e.straight, fixed: e.fixed, flow: e.flow, lvl: e.lvl };
     this.addEdge(e.a, n, c1x, c1z, e.type, opt);
     this.addEdge(n, e.b, c2x, c2z, e.type, opt);
     return n;
   }
 
-  nearestNode(x, z, max) {
+  /** 一番近い交差点。hi=true の時は、高速道路の上だけをさがす（ふだんは地面の道だけ） */
+  nearestNode(x, z, max, hi = false) {
     let best = null, bd = max;
     for (const n of this.nodes) {
-      if (!n.edges.length) continue;
+      if (!n.edges.length || n.hi !== hi) continue;
       const d = dist(n.x, n.z, x, z);
       if (d < bd) { bd = d; best = n; }
     }
     return best;
   }
 
-  nearestEdge(x, z, max) {
+  nearestEdge(x, z, max, hi = false) {
     let best = null;
     for (const e of this.liveEdges()) {
-      if (x < e.x0 - max || x > e.x1 + max || z < e.z0 - max || z > e.z1 + max) continue;
+      if ((e.type === HIGH) !== hi || x < e.x0 - max || x > e.x1 + max || z < e.z0 - max || z > e.z1 + max) continue;
       const r = nearestOn(e, x, z);
       if (r.d < max && (!best || r.d < best.d)) { best = r; best.e = e; }
     }
     return best;
   }
+
+  /** 近くの高速道路。y=その場所の高さ。トンネルの中は buried=true */
+  nearestHigh(x, z, max) {
+    const r = this.nearestEdge(x, z, max, true); if (!r) return null;
+    r.y = pointAt(r.e, r.s).y; r.buried = heightAt(r.x, r.z) > r.y + 5; return r;
+  }
+  /** 高さ y の線が、高速道路にぶつかるか（線路を作る時に使う） */
+  hitsHigh(pts, y, half = 5) {
+    for (const e of this.liveEdges()) if (e.type === HIGH) for (const p of e.pts) if (Math.abs(p.y - y) < 6.2) for (const q of pts) if (Math.abs(p.x - q.x) < half + 9 && Math.abs(p.z - q.z) < half + 9 && dist(p.x, p.z, q.x, q.z) < half + 9) return true;
+    return false;
+  }
+  get hasHigh() { for (const e of this.liveEdges()) if (e.type === HIGH) return true; return false; }
+  /** つながっている高速道路ぜんたいの、出入口の数（ふつうの道とつながる所と、となり町） */
+  exits(e) {
+    const seen = new Set([e.id]), at = new Set(), st = [e];
+    while (st.length) { const k = st.pop(); for (const i of [k.a, k.b]) { const n = this.nodes[i]; if (n.outside || (!n.hi && n.edges.some(j => this.edges[j].type !== HIGH))) at.add(i); for (const j of n.edges) if (!seen.has(j) && this.edges[j].type === HIGH) { seen.add(j); st.push(this.edges[j]); } } }
+    return at.size;
+  }
+
+  /** 高速道路を引く計画。ふつうの道の上で終わると、そこまで坂でおりる。東西のはしまで引くと、となり町につながる */
+  planHigh(ax, az, bx, bz, curve, link) {
+    const P = { ok: false, reason: '', cost: 0, len: 0, ax, az, bx, bz, straight: !curve, type: HIGH, hits: [], lvl: 0 }, fail = r => { P.reason = r; return P; };
+    const end = (x, z) => {
+      const n = this.nearestNode(x, z, 16, true); if (n) return n.outside ? { bad: 'もう、となり町につながっているよ' } : { kind: 'node', id: n.id, x: n.x, z: n.z, y: n.y, join: true };
+      const r = this.nearestEdge(x, z, 13, true);
+      if (r) {
+        const e = r.e, H = HIGH_Y + e.lvl * HIGH_UP, a = this.nodes[e.a], b = this.nodes[e.b];
+        if (e.fixed) return { bad: 'となり町の道には、つなげないよ' };
+        for (const [k, s] of [[a, r.s], [b, e.len - r.s]]) if (k.hi && s < 40) return { kind: 'node', id: k.id, x: k.x, z: k.z, y: k.y, join: true };
+        if (r.s < slope(a.y, H) + 4 || r.s > e.len - slope(b.y, H) - 4) return { bad: '坂のとちゅうには、つなげないよ' };
+        return { kind: 'high', on: e.id, x: r.x, z: r.z, y: H, lvl: e.lvl, join: true };
+      }
+      if (Math.abs(x) >= 955) return { kind: 'out', x: Math.sign(x) * 1000, z, y: null };
+      if (link) {
+        const g = this.nearestNode(x, z, 12); if (g && !g.outside) return { kind: 'node', id: g.id, x: g.x, z: g.z, y: 0, ground: true };
+        const e = this.nearestEdge(x, z, 9); if (e && !e.e.fixed) return { kind: 'edge', x: e.x, z: e.z, y: 0, ground: true };
+      }
+      return { kind: 'new', x, z, y: null };
+    };
+    const A = end(ax, az), B = end(bx, bz);
+    P.poly = sample(ax, az, curve ? curve.x : (ax + bx) / 2, curve ? curve.z : (az + bz) / 2, bx, bz, false);
+    if (A.bad || B.bad) return fail(A.bad || B.bad);
+    ax = P.ax = A.x; az = P.az = A.z; bx = P.bx = B.x; bz = P.bz = B.z; P.hits = [A, B];
+    const cx = P.cx = curve ? curve.x : (ax + bx) / 2, cz = P.cz = curve ? curve.z : (az + bz) / 2, L = P.poly = sample(ax, az, cx, cz, bx, bz, false); P.len = L.len;
+    if (L.len < 40) return fail('もう少し長く引いてね');
+    for (let i = 2; i < L.pts.length; i++) {
+      const p = L.pts[i - 2], q = L.pts[i - 1], r = L.pts[i], a = Math.atan2(r.z - q.z, r.x - q.x) - Math.atan2(q.z - p.z, q.x - p.x);
+      if (Math.abs(Math.atan2(Math.sin(a), Math.cos(a))) / dist(q.x, q.z, r.x, r.z) > 0.022) return fail('カーブが急すぎるよ。高速道路は、ゆるやかに曲げてね');
+    }
+    const S = []; for (let s = 0; ; s = Math.min(L.len, s + 5)) { S.push(Object.assign(pointAt(L, s), { s })); if (s >= L.len) break; }
+    for (const p of S) {
+      if (!inMap(p.x, p.z)) return fail('ここは街の外だよ');
+      if (this.land && !this.land.owned(p.x, p.z)) return fail('まだ買っていない土地だよ');
+      if (this.airport && this.airport.inside(p.x, p.z, 10)) return fail('ここは空港だよ');
+    }
+    const joint = [A, B].filter(h => h.join), near = [A, B].filter(h => h.ground), ext = [];
+    for (const h of [A, B]) if (h.kind === 'out') for (let x = 1010; x < 1500; x += 10) ext.push({ x: Math.sign(h.x) * x, z: h.z, s: -1 });
+    // ぶつからない高さを、下の段からさがす
+    let why = '';
+    for (const lvl of [0, 1, 2]) {
+      const H = HIGH_Y + lvl * HIGH_UP, ya = A.y ?? H, yb = B.y ?? H, bad = (() => {
+        if (slope(ya, H) + slope(yb, H) + 4 > L.len) return `短すぎるよ。坂のために、${Math.ceil((slope(ya, H) + slope(yb, H) + 4) / 10) * 10}mより長く引いてね`;
+        for (const p of S) p.y = deck(ya, yb, H, L.len, p.s); for (const p of ext) p.y = H;
+        for (const p of S) {
+          if (this.airport && this.airport.roof(p.x, p.z) < p.y + 5) return '飛行機の通り道だよ。もっとはなしてね';
+          if (p.y >= UNDER) continue;
+          if (isMountain(p.x, p.z)) return '坂の場所に山があるよ';
+          if (near.some(h => dist(h.x, h.z, p.x, p.z) < 34)) continue;
+          const e = this.nearestEdge(p.x, p.z, 18); if (e && e.d < ROAD[HIGH].hw + ROAD[e.e.type].hw) return 'ほかの道にぶつかって、坂を作れないよ。つなぐ道に、まっすぐ向かうように引いてね';
+        }
+        const all = S.concat(ext);
+        for (const e of this.liveEdges()) if (e.type === HIGH) for (const q of e.pts) for (const p of all) {
+          if (Math.abs(p.x - q.x) > 17.5 || Math.abs(p.z - q.z) > 17.5 || Math.abs(p.y - q.y) >= 6.2 || dist(p.x, p.z, q.x, q.z) > 17.5) continue;
+          if (joint.some(h => (h.kind === 'high' ? h.on === e.id : h.id === e.a || h.id === e.b) && dist(h.x, h.z, p.x, p.z) < 42)) continue;
+          if (near.some(h => h.id !== undefined && (h.id === e.a || h.id === e.b) && dist(h.x, h.z, p.x, p.z) < 34)) continue;
+          return 'ほかの高速道路に近すぎるよ。もっとはなすか、角度をつけてね';
+        }
+        if (this.rails) for (const l of this.rails()) for (const q of l.poly.pts) if (Math.abs(q.x) < 1100 || ext.length) for (const p of all) if (Math.abs(l.y - p.y) < 6.2 && Math.abs(p.x - q.x) < 17 && Math.abs(p.z - q.z) < 17 && dist(p.x, p.z, q.x, q.z) < 17) return '線路にぶつかるよ';
+        return '';
+      })();
+      if (!bad) { P.lvl = lvl; P.ok = true; break; }
+      why = why || bad;
+    }
+    const H = HIGH_Y + P.lvl * HIGH_UP; L.pts.forEach((p, i) => { p.y = deck(A.y ?? H, B.y ?? H, H, L.len, L.cum[i]); });
+    if (!P.ok) return fail(why);
+    P.tunnel = S.filter(p => heightAt(p.x, p.z) > p.y + 5).length * 5; P.out = A.kind === 'out' || B.kind === 'out';
+    P.ground = near.length; P.join = joint.length; P.newLen = L.len;
+    P.cost = Math.round((L.len + Math.min(P.tunnel, L.len) * (TUNNEL - 1)) * ROAD[HIGH].cost);
+    return P;
+  }
+  commitHigh(P) {
+    const put = h => {
+      if (h.kind === 'node') return h.id;
+      if (h.kind === 'high') { const r = this.nearestEdge(h.x, h.z, 6, true); return this.splitEdge(r.e.id, r.t, h.x, h.z); }
+      if (h.kind === 'edge') { const n = this.nearestNode(h.x, h.z, 5); if (n) return n.id; const r = this.nearestEdge(h.x, h.z, 6); return this.splitEdge(r.e.id, r.t, h.x, h.z); }
+      const n = this.addNode(h.x, h.z, false, P.lvl);
+      if (h.kind === 'out') this.addEdge(this.addNode(Math.sign(h.x) * 1500, h.z, true, P.lvl), n, 0, 0, HIGH, { straight: true, fixed: true, lvl: P.lvl });
+      return n;
+    }, a = put(P.hits[0]), b = put(P.hits[1]);
+    const e = a !== b ? this.addEdge(a, b, P.cx, P.cz, HIGH, { straight: P.straight, lvl: P.lvl }) : null;
+    this.refresh(); return e;
+  }
+  /** 高速道路をこわしたあと、となり町がわの切れはしも片づける */
+  tidyHigh() { for (const e of [...this.liveEdges()]) if (e.type === HIGH && e.fixed && (this.nodes[e.a].edges.length < 2 && this.nodes[e.b].edges.length < 2)) this.removeEdge(e.id); }
 
   /** 大通りが近くにあるか */
   nearBig(x, z, r) {
@@ -135,7 +258,8 @@ export class Roads {
   }
 
   /** 道を引く計画。まだ何も変えない。ok=false のときは reason に理由が入る */
-  plan(ax, az, bx, bz, curve, type) {
+  plan(ax, az, bx, bz, curve, type, link = true) {
+    if (type === HIGH) return this.planHigh(ax, az, bx, bz, curve, link);
     const straight = !curve;
     const cx = curve ? curve.x : (ax + bx) / 2, cz = curve ? curve.z : (az + bz) / 2;
     const poly = sample(ax, az, cx, cz, bx, bz, straight);
@@ -173,7 +297,7 @@ export class Roads {
     const h0 = endHit(ax, az, 0), h1 = endHit(bx, bz, 1);
     const near = (h, x, z, d) => dist(h.x, h.z, x, z) < d;
     for (const n of this.nodes) {
-      if (!n.edges.length || n.id === h0.id || n.id === h1.id) continue;
+      if (n.hi || !n.edges.length || n.id === h0.id || n.id === h1.id) continue;
       const r = nearestOn(poly, n.x, n.z);
       if (r.d < 8 && !near(h0, n.x, n.z, 8) && !near(h1, n.x, n.z, 8)) hits.push({ t: r.t, kind: 'node', id: n.id, x: n.x, z: n.z });
     }
@@ -181,8 +305,14 @@ export class Roads {
     const x0 = Math.min(...poly.pts.map(p => p.x)), x1 = Math.max(...poly.pts.map(p => p.x));
     const z0 = Math.min(...poly.pts.map(p => p.z)), z1 = Math.max(...poly.pts.map(p => p.z));
     const n1 = poly.pts.length - 1;
+    // 高速道路の下はくぐれるけれど、坂の低い所は通れない
+    for (const e of this.liveEdges()) if (e.type === HIGH && e.x0 < x1 + 20 && e.x1 > x0 - 20 && e.z0 < z1 + 20 && e.z1 > z0 - 20) for (const q of e.pts) if (q.y < UNDER) {
+      const r = nearestOn(poly, q.x, q.z); if (r.d > ROAD[HIGH].hw + ROAD[type].hw) continue;
+      if ([e.a, e.b].some(i => !this.nodes[i].hi && dist(this.nodes[i].x, this.nodes[i].z, q.x, q.z) < 34)) continue;
+      return fail('高速道路の坂に、ぶつかるよ');
+    }
     for (const e of this.liveEdges()) {
-      if (e.x0 > x1 || e.x1 < x0 || e.z0 > z1 || e.z1 < z0) continue;
+      if (e.type === HIGH || e.x0 > x1 || e.x1 < x0 || e.z0 > z1 || e.z1 < z0) continue;
       const n2 = e.pts.length - 1;
       for (let i = 0; i < n1; i++) {
         const p = poly.pts[i], q = poly.pts[i + 1];
@@ -247,6 +377,7 @@ export class Roads {
   }
 
   commit(P) {
+    if (P.type === HIGH) return this.commitHigh(P);
     const ids = P.hits.map(h => {
       if (h.kind === 'node') return h.id;
       const n = this.nearestNode(h.x, h.z, 5);
@@ -283,7 +414,8 @@ export class Roads {
       } else {
         n.r = hw + 3.5;
         // 信号は大通りの交差点と、広い間かくの十字路だけ（多すぎると車が進めない）
-        if (es.some(e => e.type === 1) || (es.length >= 4 && es.every(e => e.len >= 95))) {
+        if (n.hi) continue; // 高速道路の合流には、信号がない
+        if (es.some(e => e.type >= 1) || (es.length >= 4 && es.every(e => e.len >= 95))) {
           // 向かい合う道を同じ組にして、交互に青にする
           n.signal = es.map((e, i) => {
             const d = Math.abs(Math.atan2(Math.sin(2 * (ang[i] - ang[0])), Math.cos(2 * (ang[i] - ang[0]))));
@@ -370,10 +502,10 @@ export class Roads {
         if (n === E2.a) { const t = c + to.s / this.speed(E2, 0); if (t < best) { best = t; bestF = f + to.s / ROAD[E2.type].v; end = n; endDir = 0; } }
         if (n === E2.b) { const t = c + (E2.len - to.s) / this.speed(E2, 1); if (t < best) { best = t; bestF = f + (E2.len - to.s) / ROAD[E2.type].v; end = n; endDir = 1; } }
       } else if (n === to.node) { best = c; bestF = f; end = n; break; }
-      const node = this.nodes[n], wait = node.signal ? 5 : node.edges.length > 2 ? 1.5 : 0;
+      const node = this.nodes[n], wait = node.signal ? 5 : node.hi ? 0 : node.edges.length > 2 ? 1.5 : 0;
       for (const ei of node.edges) {
-        const e = this.edges[ei], dir = e.a === n ? 0 : 1;
-        push(dir ? e.a : e.b, c + wait + e.len / this.speed(e, dir), f + wait + e.len / ROAD[e.type].v, ei * 2 + dir);
+        const e = this.edges[ei], dir = e.a === n ? 0 : 1, w = e.type === HIGH && !node.hi ? wait + LINK : wait;
+        push(dir ? e.a : e.b, c + w + e.len / this.speed(e, dir), f + w + e.len / ROAD[e.type].v, ei * 2 + dir);
       }
     }
     if (end < 0) return null;

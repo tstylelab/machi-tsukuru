@@ -29,6 +29,7 @@ function fresh() {
   if (o) { W.traffic.max = o.max; W.traffic.maxWalk = o.maxWalk; }
   W.city.onTrip = (k, p, q, r) => W.traffic.spawn(k, p, q, r);
   W.transit = W.city.transit = W.traffic.transit = W.lots.transit = new Transit(R, W.lots);
+  R.rails = () => W.transit.rails; // 高速道路が、線路をよける時に使う
   W.city.onSend = (k, p, q, r, t) => W.traffic.send(k, p, q, r, t);
   W.transit.onLost = l => ui.toast(`バス停が足りなくなって、「${l.name}」がなくなりました`, 4000);
 }
@@ -106,7 +107,7 @@ W.step = (dt, now = performance.now()) => {
   if (go) { city.advance(go); tr.update(go); }
   slowT += dt;
   if (slowT > 0.25) { slowT = 0; tr.tuneCars(); if (go) tr.tuneBuses(0.25 * W.speed); tr.tuneWalkers(city.pop, city.hour, view.ride && view.ride.car); ui.refresh(); }
-  if (seen.ground !== ground.version) { seen.ground = ground.version; view.updateTerrain(); seen.nature = seen.land = -1; natureT = 0; }
+  if (seen.ground !== ground.version) { seen.ground = ground.version; view.updateTerrain(); seen.road = seen.nature = seen.land = -1; natureT = 0; }
   if (seen.road !== roads.version) { seen.road = roads.version; view.setRoads(roads); seen.nature = -1; }
   { const p = roads.airport ? roads.airport.version : 0; if (seen.port !== p) { seen.port = p; view.setAirport(roads.airport); seen.nature = -1; } }
   if (seen.transit !== W.transit.version) { seen.transit = W.transit.version; view.setRails(W.transit, roads); seen.nature = -1; }

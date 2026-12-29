@@ -1,12 +1,12 @@
 // 操作画面：指やマウスの動き、ボタン、お知らせ、お金の画面
-import { ROAD } from './roads.js';
+import { ROAD, HIGH } from './roads.js';
 import { KIND, FAC, ZONE_NAME, MOVE, moveCost, running } from './buildings.js';
 import { isWater, ground, setCuts, digCheck, digVolume, blockAt, DIG, HALF } from './terrain.js';
 import { moodOf, portrait } from './people.js';
 import { TRANSIT, COLORS } from './transit.js';
 import { VERSION } from './version.js';
 
-const WHY = { tax: '住民税', jam: '道のこみぐあい', job: '仕事の少なさ', shop: 'お店の少なさ', noise: '大通りの音', power: '停電', water: '断水', air: '空気のよごれ', joy: '公園や神社', trash: 'たまったゴミ', crime: 'どろぼうの心配', vac: '近くの空き家', crowd: '満員のバスや電車', near: '駅やバス停の近さ', plane: '飛行機の音', school: '学校', care: '病院' };
+const WHY = { tax: '住民税', jam: '道のこみぐあい', job: '仕事の少なさ', shop: 'お店の少なさ', noise: '大通りや高速道路の音', power: '停電', water: '断水', air: '空気のよごれ', joy: '公園や神社', trash: 'たまったゴミ', crime: 'どろぼうの心配', vac: '近くの空き家', crowd: '満員のバスや電車', near: '駅やバス停の近さ', plane: '飛行機の音', school: '学校', care: '病院' };
 import { Airport, PORT } from './airport.js';
 import { GOALS } from './sim.js';
 import { drawGraph } from './graph.js';
@@ -29,7 +29,7 @@ const C0 = W => W.city.scan();
 
 export class UI {
   constructor(W) {
-    this.W = W; this.tool = 'look'; this.roadType = 0; this.curve = false; this.snap = true;
+    this.W = W; this.tool = 'look'; this.roadType = 0; this.linkHigh = true; this.curve = false; this.snap = true;
     this.pts = new Map(); this.op = null; this.plan = null; this.bend = null; this.card = null; this.pick = new Set(); this.fac = 'wind'; this.kind = '電気'; this.draft = { kind: 'bus', pts: [], link: true, bend: false }; this.labs = [];
     try { Object.assign(W, JSON.parse(localStorage.getItem('machi-set') || '{}')); } catch { /* 設定が読めない時は、はじめの設定で動かす */ }
     if (W.sound === undefined) W.sound = true;
@@ -150,13 +150,13 @@ export class UI {
         $('bNo').onclick = () => { this.bend = null; this.cancelOp(); this.options(); }; $('bOk').onclick = () => this.build();
         return;
       }
-      o.innerHTML = `<div class="seg" data-k="type"><button data-v="0">ふつうの道<small>1m ${man(ROAD[0].cost)}</small></button><button data-v="1">大通り<small>1m ${man(ROAD[1].cost)}</small></button></div>
+      o.innerHTML = `<div class="seg" data-k="type"><button data-v="0">ふつうの道<small>1m ${man(ROAD[0].cost)}</small></button><button data-v="1">大通り<small>1m ${man(ROAD[1].cost)}</small></button><button data-v="2">高速道路${this.W.city.best < ROAD[HIGH].need ? '🔒' : ''}<small>1m ${man(ROAD[HIGH].cost)}</small></button></div>${this.roadType === HIGH ? '<div class="seg" data-k="link"><button data-v="1">坂で道につなぐ</button><button data-v="0">高いまま</button></div>' : ''}
         <div class="seg" data-k="curve"><button data-v="0">まっすぐ</button><button data-v="1">カーブ</button></div>
         <div class="seg" data-k="snap"><button data-v="1">マス目に合わせる</button><button data-v="0">自由</button></div>`;
-      const cur = { type: this.roadType, curve: +this.curve, snap: +this.snap };
+      const cur = { link: +this.linkHigh, type: this.roadType, curve: +this.curve, snap: +this.snap };
       for (const s of o.querySelectorAll('.seg')) for (const b of s.children) {
         b.classList.toggle('on', +b.dataset.v === cur[s.dataset.k]);
-        b.onclick = () => { const v = +b.dataset.v; if (s.dataset.k === 'type') this.roadType = v; if (s.dataset.k === 'curve') this.curve = !!v; if (s.dataset.k === 'snap') this.snap = !!v; this.options(); };
+        b.onclick = () => { const v = +b.dataset.v; if (s.dataset.k === 'type') { this.roadType = v; if (v === HIGH) this.toast(this.W.city.best < ROAD[HIGH].need ? `高速道路は、人口が${ROAD[HIGH].need.toLocaleString()}人になると作れるよ` : '道から道へ、線を引いてね。東か西のはしまで引くと、となり町につながるよ', 5000); } if (s.dataset.k === 'link') this.linkHigh = !!v; if (s.dataset.k === 'curve') this.curve = !!v; if (s.dataset.k === 'snap') this.snap = !!v; this.options(); };
       }
     } else if (ZONES[t]) o.innerHTML = `<span>道ぞいの土地をなぞって、${ZONE_NAME[ZONES[t]]}の場所を決めよう（無料）</span>`;
     else if (t === 'land') o.innerHTML = '<span>青い土地をタップすると買えるよ。となりから順番に広げよう</span>';
@@ -241,8 +241,13 @@ export class UI {
   snapPoint(px, py, from) {
     const V = this.W.view, R = this.W.roads, g = V.ground(px, py);
     if (!g) return null;
-    const r = Math.max(9, Math.min(26, V.cam.dist * 0.026));
-    const n = R.nearestNode(g.x, g.z, r); if (n && !n.outside) return { x: n.x, z: n.z };
+    const r = Math.max(9, Math.min(26, V.cam.dist * 0.026)), high = this.roadType === HIGH;
+    if (high) { // 今ある高速道路と、街の東西のはしに、ぴったり合わせる
+      const k = V.pickHigh(px, py, Math.max(13, r)); if (k && !k.e.fixed) { const m = R.nearestNode(k.x, k.z, 30, true); return m ? { x: m.x, z: m.z } : { x: k.x, z: k.z }; }
+      if (Math.abs(g.x) > 950) return { x: Math.sign(g.x) * 1000, z: from && this.snap && Math.abs(g.z - from.z) < 30 ? from.z : this.snap ? Math.round(g.z / 20) * 20 : g.z };
+    }
+    const tie = !high || this.linkHigh;
+    const n = tie && R.nearestNode(g.x, g.z, r); if (n && !n.outside) return { x: n.x, z: n.z };
     let p = g;
     if (this.snap) {
       p = { x: Math.round(g.x / 20) * 20, z: Math.round(g.z / 20) * 20 };
@@ -253,13 +258,13 @@ export class UI {
           const c = Math.cos(q), s = Math.sin(q), diag = Math.abs(c) > 0.1 && Math.abs(s) > 0.1, st = diag ? 20 * Math.SQRT2 : 20;
           let l = dx * c + dz * s; l = Math.max(0, Math.round(l / st) * st);
           p = { x: from.x + c * l, z: from.z + s * l };
-          const e = R.nearestEdge(g.x, g.z, r);
+          const e = tie && R.nearestEdge(g.x, g.z, r);
           if (e) { const h = this.rayHit(from, c, s, e.e, e); if (h) return h; }
           return p;
         }
       }
     }
-    const e = R.nearestEdge(g.x, g.z, r);
+    const e = tie && R.nearestEdge(g.x, g.z, r);
     if (e && !e.e.fixed) {
       if (this.snap && e.e.straight) { const q = R.nearestEdge(p.x, p.z, 11); if (q && q.e === e.e) return { x: q.x, z: q.z }; }
       return { x: e.x, z: e.z };
@@ -292,7 +297,7 @@ export class UI {
     if (!this.op.moved) return;
     const p = this.snapPoint(e.clientX, e.clientY, this.op.start); if (!p) return;
     this.op.end = p;
-    this.plan = this.W.roads.plan(this.op.start.x, this.op.start.z, p.x, p.z, null, this.roadType);
+    this.plan = this.W.roads.plan(this.op.start.x, this.op.start.z, p.x, p.z, null, this.roadType, this.linkHigh);
     V.showPlan(this.plan); this.tag(e.clientX, e.clientY);
   }
   roadUp() {
@@ -314,14 +319,14 @@ export class UI {
     // 指の場所を道が通るように、曲がりぐあいを決める
     const c = { x: 2 * b.f.x - (b.ax + b.bx) / 2, z: 2 * b.f.z - (b.az + b.bz) / 2 };
     const flat = Math.hypot(b.f.x - (b.ax + b.bx) / 2, b.f.z - (b.az + b.bz) / 2) < 3;
-    this.plan = this.W.roads.plan(b.ax, b.az, b.bx, b.bz, flat ? null : c, this.roadType);
+    this.plan = this.W.roads.plan(b.ax, b.az, b.bx, b.bz, flat ? null : c, this.roadType, this.linkHigh);
     this.plan.handle = b.f; this.W.view.showPlan(this.plan);
     if (x != null) this.tag(x, y);
   }
   tag(x, y) {
     const t = $('tag'), P = this.plan; t.hidden = false;
     const poor = P.ok && P.cost > this.W.city.money;
-    t.textContent = P.ok ? `${Math.round(P.len)}m　${yen(P.cost)}${P.water ? '（橋つき）' : ''}${poor ? '　お金が足りない' : ''}` : P.reason;
+    t.textContent = P.ok ? `${Math.round(P.len)}m　${yen(P.cost)}${P.water ? '（橋つき）' : ''}${P.tunnel ? '（トンネルつき）' : ''}${poor ? '　お金が足りない' : ''}` : P.reason;
     t.classList.toggle('ng', !P.ok || poor);
     t.style.transform = `translate(${Math.min(innerWidth - 250, Math.max(8, x + 18))}px, ${Math.max(8, y - 62)}px)`;
   }
@@ -331,12 +336,21 @@ export class UI {
     if (this.tool === 'road') this.options();
     if (!P) return;
     if (!P.ok) return this.no(P.reason);
+    const high = P.type === HIGH;
+    if (high && C.best < ROAD[HIGH].need) return this.no(`高速道路は、人口が${ROAD[HIGH].need.toLocaleString()}人になると作れるよ`);
     if (P.cost > C.money) return this.no(C.loan < C.loanMax ? 'お金が足りません。「お金」から借りることもできるよ' : 'お金が足りません');
-    W.mark(); this.beep('build');
-    C.money -= P.cost; W.roads.commit(P);
-    const lost = W.roadsChanged();
-    if (lost) this.toast(`道を通すために、建物が${lost}けんなくなりました`);
-    this.refresh();
+    const go = () => {
+      W.mark(); this.beep('build');
+      C.money -= P.cost; const made = W.roads.commit(P);
+      const lost = W.roadsChanged();
+      if (high) {
+        W.transit.change(); const n = made ? W.roads.exits(made) : 0;
+        this.toast(n > 1 ? `高速道路ができました！${P.out ? 'となり町にもつながったよ' : '車が走りはじめるよ'}` : '高速道路ができました！出入口が2か所になると、車が走るよ。はじを、ふつうの道か、となり町につなげてね', 5000);
+      } else if (lost) this.toast(`道を通すために、建物が${lost}けんなくなりました`);
+      this.refresh();
+    };
+    const hit = high ? W.lots.hitBy(P).length : 0;
+    return hit ? this.confirm('高速道路を作りますか？', `高速道路の下になる建物${hit}けんが、なくなります。ねだんは${yen(P.cost)}です。`, '作る', go) : go();
   }
 
   // ---------- 区画・こわす ----------
@@ -353,7 +367,7 @@ export class UI {
       if (!l) this.toast('道ぞいの、四角い土地をぬってね'); else if (l.b) this.toast('もう建物があるよ'); else { l.zone = ZONES[this.tool]; W.lots.version++; }
       return;
     }
-    if (this.tool === 'break') return this.breakAt(g);
+    if (this.tool === 'break') return this.breakAt(g, V.pickHigh(x, y));
     if (this.tool === 'fac') return this.placeFac(g);
     if (this.tool === 'move') return this.tapMove(g);
     if (this.tool === 'transit') return this.tapTransit(g, x, y);
@@ -367,9 +381,10 @@ export class UI {
     if (V.cam.dist < 320) for (const p of W.traffic.walkers) { const s = V.screen(p.x, 1, p.z), d = Math.hypot(s.x - x, s.y - y); if (s.ok && d < Math.max(24, Math.min(bd, 900 / V.cam.dist)) && d < bd) { bd = d; best = p; } }
     if (best) return this.showWalker(best);
     const line = this.lineAt(x, y); if (line) return this.showLine(line);
-    if (V.cam.dist < 700) for (const c of W.traffic.cars) { const s = V.screen(c.x, 1, c.z), d = Math.hypot(s.x - x, s.y - y); if (s.ok && d < bd) { bd = d; best = c; } }
+    if (V.cam.dist < 700) for (const c of W.traffic.cars) { const s = V.screen(c.x, 1 + (c.y || 0), c.z), d = Math.hypot(s.x - x, s.y - y); if (s.ok && d < bd) { bd = d; best = c; } }
     if (best) return this.showCar(best);
     if (A && A.inside(g.x, g.z)) return this.showPort();
+    const hw = V.pickHigh(x, y); if (hw) return this.showRoad(hw.e);
     const hit = this.pickBuilding(x, y) || W.lots.at(g.x, g.z), e = W.roads.nearestEdge(g.x, g.z, 9);
     if (hit && (hit.b || hit.zone)) return this.showLot(hit);
     if (e && e.d < ROAD[e.e.type].hw) return this.showRoad(e.e);
@@ -604,7 +619,11 @@ export class UI {
     return null;
   }
   height(l) { return l.zone === 4 ? 12 : [[7, 9, 28, 68], [5, 15, 27, 80], [7, 11, 15]][l.zone - 1][l.b.lv]; }
-  breakAt(g) {
+  breakAt(g, hw) {
+    if (hw) {
+      const W = this.W, R = W.roads, e = hw.e; if (e.fixed) return this.toast('ここは、となり町の道だよ');
+      return this.confirm('この高速道路をこわしますか？', `長さ${Math.round(e.len)}mの部分が、なくなります。使ったお金はもどりません。`, 'こわす', () => { if (R.edges[e.id] !== e) return; W.mark(); this.beep('tap'); R.removeEdge(e.id); R.tidyHigh(); R.refresh(); W.roadsChanged(); W.transit.change(); this.refresh(); }, true);
+    }
     const W = this.W, l = W.lots.at(g.x, g.z), r = W.roads.nearestEdge(g.x, g.z, 10);
     if (W.roads.airport && W.roads.airport.inside(g.x, g.z)) return this.showPort();
     if (r && r.d < ROAD[r.e.type].hw) {
@@ -655,8 +674,8 @@ export class UI {
   showRoad(e) {
     this.card = { road: e };
     const W = this.W, v = Math.max(W.roads.load(e, 0), W.roads.load(e, 1)), word = v < 0.4 ? 'すいている' : v < 0.7 ? 'ふつう' : v < 0.95 ? 'こんでいる' : '渋滞';
-    const up = W.roads.upgradeCost(e);
-    this.showCard(`<h3>${e.fixed ? 'となり町への道' : ROAD[e.type].name}</h3><dl><dt>こみぐあい</dt><dd class="${v >= 0.7 ? 'bad' : 'good'}">${word}（${Math.round(v * 100)}%）</dd><dt>車の速さ</dt><dd>時速 約${Math.round(Math.min(W.roads.speed(e, 0), W.roads.speed(e, 1)) * 3.6)}km</dd><dt>長さ</dt><dd>${Math.round(e.len)}m</dd></dl>
+    const up = W.roads.upgradeCost(e), high = e.type === HIGH, n = high ? W.roads.exits(e) : 0;
+    this.showCard(`<h3>${e.fixed ? (high ? 'となり町の高速道路' : 'となり町への道') : ROAD[e.type].name}</h3><dl><dt>こみぐあい</dt><dd class="${v >= 0.7 ? 'bad' : 'good'}">${word}（${Math.round(v * 100)}%）</dd><dt>車の速さ</dt><dd>時速 約${Math.round(Math.min(W.roads.speed(e, 0), W.roads.speed(e, 1)) * 3.6)}km</dd><dt>長さ</dt><dd>${Math.round(e.len)}m</dd>${high ? `<dt>出入口</dt><dd class="${n > 1 ? 'good' : 'bad'}">${n}か所</dd><dt>先月の通行料（ぜんぶ）</dt><dd>${W.city.tollLast === null ? '来月わかるよ' : yen(W.city.budget().toll)}</dd>` : ''}</dl>${high ? `<p>${n > 1 ? '信号がないので、遠くまで早く行けるよ。出入口をふやすと、もっと使ってもらえるよ' : '出入口が2か所になると、車が走りはじめるよ。はじを、ふつうの道か、となり町につなげてね'}</p>` : ''}
       ${e.fixed ? '' : `<div class="row">${e.type === 0 ? `<button class="btn main" id="cUp">大通りに広げる（${yen(up)}）</button>` : ''}</div>`}`);
     const b = $('cUp');
     if (b) b.onclick = () => {
@@ -727,7 +746,7 @@ export class UI {
   /** 窓の席がある乗り物か */
   seat(c) { return ['bus', 'train', 'plane'].includes(c.kind); }
   leaveRide() {
-    const V = this.W.view, r = V.ride; V.ride = null; if (r) r.car.vip = false; document.body.classList.remove('tunnel');
+    const V = this.W.view, r = V.ride; V.ride = null; if (r) r.car.vip = false;
     $('hud').classList.remove('riding'); $('ride').hidden = true;
     if (r) { const lim = v => Math.max(-980, Math.min(980, v)); Object.assign(V.want, { x: lim(r.car.x), z: lim(r.car.z), dist: r.car.y > 60 ? 500 : 170 }); Object.assign(V.cam, V.want); }
   }
@@ -737,7 +756,6 @@ export class UI {
     if (r) {
       if (r.car.kind === 'train' && !(this.W.transit.lines.includes(r.car.line) && r.car.line.trains.includes(r.car.t))) return this.leaveRide();
       if (r.car.kind === 'plane' && !(this.W.roads.airport && (r.car.gone || this.W.roads.airport.planes.includes(r.car)))) return this.leaveRide();
-      document.body.classList.toggle('tunnel', !!r.dark);
       if (r.car.gone) { this.toast(r.car.kind === 'plane' ? '飛行機は、遠くの街へ飛んでいきました！' : r.car.look ? `${r.car.name}さんは、家に帰りました` : r.car.wait > 150 ? '渋滞で動けなくて、あきらめて帰りました…' : r.car.kind === 'truck' ? '荷物がとどきました！' : r.car.kind === 'bus' ? '終点に着きました！' : r.car.kind === 'dust' ? 'ゴミを集め終わりました！' : `${r.car.name}さん、とうちゃく！`); this.leaveRide(); return; }
       $('rideName').textContent = this.carName(r.car);
       $('rideInfo').textContent = `${this.carText(r.car)}　時速${Math.round(r.car.v * 3.6)}km`;
@@ -813,7 +831,7 @@ export class UI {
       <div class="row foot"><button class="btn main" data-x>閉じる</button></div>`);
     const draw = () => {
       const b = C.budget(), row = (n, v, c = '') => `<tr class="${c}"><td>${n}</td><td class="${v < 0 ? 'bad' : ''}">${signed(v)}</td></tr>`;
-      $('bt').innerHTML = row('住民税', b.home) + row('お店の税', b.shop) + row('工場の税', b.factory) + row('道の修理', b.road) + row('役所などの費用', b.service) + row('発電所・学校・病院などの施設', b.fac) + (b.transit ? row('バスと電車の運賃', b.fare) + row('バスと電車の費用', b.transit) : '') + (b.portKeep ? row('空港の収入', b.port) + row('空港の費用', b.portKeep) : '') + (C.clean ? row('けむりをへらす機械', b.clean) : '') + row('合計', b.total, 'sum');
+      $('bt').innerHTML = row('住民税', b.home) + row('お店の税', b.shop) + row('工場の税', b.factory) + row('道の修理', b.road) + row('役所などの費用', b.service) + row('発電所・学校・病院などの施設', b.fac) + (b.transit ? row('バスと電車の運賃', b.fare) + row('バスと電車の費用', b.transit) : '') + (this.W.roads.hasHigh || b.toll ? row('高速道路の通行料', b.toll) : '') + (b.portKeep ? row('空港の収入', b.port) + row('空港の費用', b.portKeep) : '') + (C.clean ? row('けむりをへらす機械', b.clean) : '') + row('合計', b.total, 'sum');
       $('ln').textContent = yen(C.loan); $('lm').textContent = `あと${yen(C.loanMax - C.loan)}まで借りられます（人口がふえると、もっと借りられる）`;
       for (const q of $('panelBody').querySelectorAll('[data-b]')) q.disabled = C.loan >= C.loanMax;
       for (const q of $('panelBody').querySelectorAll('[data-r]')) q.disabled = !C.loan || C.money <= 0;

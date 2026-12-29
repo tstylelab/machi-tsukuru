@@ -1,6 +1,6 @@
 // 土地（lot）と建物。道ぞいに 16m×20m の土地が自動でならぶ
 import { inMap, isFlat } from './terrain.js';
-import { pointAt } from './roads.js';
+import { pointAt, HIGH } from './roads.js';
 
 export const LOT_W = 16, LOT_D = 20, SETBACK = 10; // 道の中心から土地の手前まで10m（大通りに広げてもこわれない）
 export const ZONE = { none: 0, home: 1, shop: 2, factory: 3 };
@@ -120,7 +120,7 @@ export class Lots {
   clearOfRoads(l, min = SETBACK - 0.4) {
     for (const e of this.roads.liveEdges()) {
       if (l.x < e.x0 - 26 || l.x > e.x1 + 26 || l.z < e.z0 - 26 || l.z > e.z1 + 26) continue;
-      for (let i = 1; i < e.pts.length; i++) if (gap(l, e.pts[i - 1], e.pts[i]) < min) return false;
+      for (let i = 1; i < e.pts.length; i++) if (gap(l, e.pts[i - 1], e.pts[i]) < (e.type === HIGH ? 8.7 : min)) return false;
     }
     return true;
   }
@@ -156,8 +156,11 @@ export class Lots {
     return lost;
   }
 
+  /** この道を作ると、なくなる建物 */
+  hitBy(P) { const Q = P.poly.pts; return this.list.filter(l => l.b && Q.some((q, i) => i && Math.abs(q.x - l.x) < 45 && Math.abs(q.z - l.z) < 45 && gap(l, Q[i - 1], q) < 8.7)); }
+
   _fill(e) {
-    if (e.fixed) return;
+    if (e.fixed || e.type === HIGH) return;
     const D = LOT_D / 2 + SETBACK, p = {};
     for (const side of [1, -1]) {
       let s = LOT_W / 2;

@@ -1,5 +1,5 @@
 // 目に見える車と歩く人。前の車との間をあけ、赤信号で止まり、こむと本当に列ができる
-import { ROAD, pointAt } from './roads.js';
+import { ROAD, HIGH, pointAt } from './roads.js';
 import { newLook } from './people.js';
 
 const CAR_LEN = 4.6, TRUCK_LEN = 7.2, GAP = 1.8, ACC = 3.2, BRAKE = 5;
@@ -41,7 +41,8 @@ export class Traffic {
 
   place(e, dir, s, off, o) {
     pointAt(e, dir ? e.len - s : s, o);
-    if (dir) { o.dx = -o.dx; o.dz = -o.dz; }
+    if (dir) { o.dx = -o.dx; o.dz = -o.dz; o.dy = -o.dy; }
+    o.pitch = Math.atan(o.dy); // 高速道路の坂では、車もかたむく
     // 日本は左側通行：進む向きの左へずらす
     o.x += o.dz * off; o.z += -o.dx * off;
     return o;
@@ -104,7 +105,7 @@ export class Traffic {
   /** 消防車・パトカー・救急車。サイレンを鳴らして、道のまん中を進む */
   send(kind, from, to, route, T) {
     if (kind === 'amb') this.special = this.special.filter(p => p.kind !== 'amb' || p.to !== from); // むかえに来た救急車が、そのまま病院へ走る
-    const pts = []; route.steps.forEach((st, i) => { const e = this.roads.edges[st.e], n = route.steps.length, S = d => (st.dir ? e.len - d : d); const a = i ? 0 : S(from.s), b = i === n - 1 ? S(to.s) : e.len; for (let s = a; ; s = Math.min(b, s + 6)) { const p = pointAt(e, S(s)); pts.push({ x: p.x, z: p.z }); if (s >= b) break; } });
+    const pts = []; route.steps.forEach((st, i) => { const e = this.roads.edges[st.e], n = route.steps.length, S = d => (st.dir ? e.len - d : d); const a = i ? 0 : S(from.s), b = i === n - 1 ? S(to.s) : e.len; for (let s = a; ; s = Math.min(b, s + 6)) { const p = pointAt(e, S(s)); pts.push({ x: p.x, z: p.z, y: p.y }); if (s >= b) break; } });
     const P = pts.filter((p, i) => !i || Math.hypot(p.x - pts[i - 1].x, p.z - pts[i - 1].z) > 0.05); if (P.length < 2) return;
     const cum = [0]; for (let i = 1; i < P.length; i++) cum.push(cum[i - 1] + Math.hypot(P[i].x - P[i - 1].x, P[i].z - P[i - 1].z));
     this.special.push({ kind, to, poly: { pts: P, cum, len: cum[cum.length - 1] }, t: 0, T: Math.max(1, T), x: P[0].x, z: P[0].z, dx: 1, dz: 0 }); if (this.special.length > 12) this.special.shift();
@@ -167,7 +168,7 @@ export class Traffic {
       if (c.gone) { gone = true; continue; }
       const j = c.jn;
       if (!j) continue;
-      c.v = Math.min(Math.max(c.v, 2) + ACC * dt, 8);
+      c.v = Math.min(Math.max(c.v, 2) + ACC * dt, j.top);
       j.s += c.v * dt;
       if (j.s >= j.len) {
         const { e, dir, lane } = j.nx, q = e.q[dir][lane];
@@ -179,7 +180,7 @@ export class Traffic {
         this.place(e, dir, c.s, ROAD[e.type].lanes[lane], c);
         continue;
       }
-      const t = j.s / j.len, u = 1 - t;
+      const t = j.s / j.len, u = 1 - t; c.y = j.ay + (j.by - j.ay) * t; c.pitch = 0;
       c.x = u * u * j.ax + 2 * u * t * j.cx + t * t * j.bx;
       c.z = u * u * j.az + 2 * u * t * j.cz + t * t * j.bz;
       const dx = u * (j.cx - j.ax) + t * (j.bx - j.cx), dz = u * (j.cz - j.az) + t * (j.bz - j.cz), l = Math.hypot(dx, dz) || 1;
@@ -210,7 +211,9 @@ export class Traffic {
       const t = ((q.x - p.x) * q.dz - (q.z - p.z) * q.dx) / den;
       if (t > 0 && t < d * 1.5) { cx = p.x + p.dx * t; cz = p.z + p.dz * t; }
     }
-    c.jn = { nx, ax: p.x, az: p.z, bx: q.x, bz: q.z, cx, cz, s: 0, len: Math.max(0.1, (Math.hypot(cx - p.x, cz - p.z) + Math.hypot(q.x - cx, q.z - cz) + d) / 2) };
+    // 高速道路の上では、曲がりぐあいに合わせて、あまりスピードを落とさない
+    const top = e.type === HIGH && nx.e.type === HIGH ? Math.max(9, 27 * Math.max(0, p.dx * q.dx + p.dz * q.dz) ** 2) : 8;
+    c.jn = { nx, ax: p.x, az: p.z, ay: p.y, bx: q.x, bz: q.z, by: q.y, cx, cz, top, s: 0, len: Math.max(0.1, (Math.hypot(cx - p.x, cz - p.z) + Math.hypot(q.x - cx, q.z - cz) + d) / 2) };
     nx.e.pend[nx.dir][nx.lane]++;
   }
 
@@ -253,7 +256,7 @@ export class Traffic {
       const a = e.trimA + 1, b = e.len - e.trimB - 1;
       if (w.s <= a || w.s >= b) {
         const n = this.roads.nodes[w.s <= a ? e.a : e.b];
-        const ne = this.roads.edges[n.edges[Math.floor(Math.random() * n.edges.length)]];
+        const go = n.edges.filter(i => this.roads.edges[i].type !== HIGH), ne = this.roads.edges[go[Math.floor(Math.random() * go.length)]]; // 高速道路は歩けない
         w.e = ne.id; w.way = ne.a === n.id ? 1 : -1;
         w.s = w.way > 0 ? ne.trimA + 1.1 : ne.len - ne.trimB - 1.1;
         if (ne.len - ne.trimA - ne.trimB < 4) { w.gone = dead = true; continue; }

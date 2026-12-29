@@ -1,5 +1,5 @@
 // 街の計算：人口・仕事・お金・住民の気持ち。1時間ごとに進む
-import { ROAD, BRIDGE } from './roads.js';
+import { ROAD, BRIDGE, HIGH } from './roads.js';
 import { KIND, FAC, ZONE_NAME, newBuilding, running } from './buildings.js';
 import { HALF } from './terrain.js';
 
@@ -29,6 +29,7 @@ const SAMPLES = 110;                   // 1時間に「代表」として動か�
 const NEIGHBOR = 600;                   // となり町から分けてもらえる電気と水（何人ぶんか）
 const CHILD = 0.1;                       // 小中学校に通う子どもの割合
 export const HIST = 240;                 // グラフに残す記録（240か月＝20年）
+const TOLL = 1500;                       // 高速道路の通行料。車1台が1km走るごとに入るお金（1か月ぶん）
 const FIRE_H = 20;                       // 火事になってから、もえ落ちるまでの時間
 const FIRE_POP = 500;                    // この人口から、火事やどろぼうが起きる
 export const PC = 50, PW = (HALF * 2) / PC; // 空気のよごれを調べるマス（50×50、1マス40m）
@@ -70,7 +71,7 @@ export class City {
     this.power = { need: 0, have: NEIGHBOR, ok: 1 }; this.water = { need: 0, have: NEIGHBOR, ok: 1 };
     this.trash = { need: 0, have: NEIGHBOR, ok: 1 }; this.grace2 = 0; // grace2=この月までは、ゴミ・火事・どろぼうの心配がない（前の版の街のため）
     this.vacs = 0; this.vacMap = new Uint8Array(PC * PC); this.transit = null; this.onSend = () => {};
-    this.grace3 = 0; this.ill = []; this.hist = []; this.town = 0; this.uni = 0; // grace3=この月までは、学校と病院がなくてもこまらない
+    this.grace3 = 0; this.ill = []; this.hist = []; this.town = 0; this.uni = 0; this.toll = 0; this.tollLast = null; // grace3=この月までは、学校と病院がなくてもこまらない
     this.darkShare = 0;
     this.onSay = () => {}; this.onTrip = () => {}; this.onGoal = () => {}; this.onBuild = () => {};
     this.scan();
@@ -149,7 +150,8 @@ export class City {
     // となり町で働く人の割合
     this.outShare = this.workers ? clamp((this.workers - (sc + fc)) / this.workers, 0.04, 1) : 1;
     this.outNodes = this.roads.nodes.filter(n => n.outside && n.edges.length);
-    this.localOut = this.outNodes.filter(n => n.ok);
+    // となり町の高速道路は、街の道とつながっている時だけ使える
+    this.localOut = this.outNodes.filter(n => n.ok && (!n.hi || this.roads.exits(this.roads.edges[n.edges[0]]) > 1));
     if (pop > this.best) this.best = pop;
     this.planTrips();
   }
@@ -388,7 +390,10 @@ export class City {
     if (!from || !to || from === to) return;
     const spot = p => (p.outside ? { node: p.id } : { e: p.e, s: p.s });
     if ((!from.outside && !this.roads.edges[from.e]) || (!to.outside && !this.roads.edges[to.e])) return;
-    const route = this.roads.route(spot(from), spot(to));
+    let route = this.roads.route(spot(from), spot(to));
+    // となり町へは、同じ方角の道（ふつうの道と高速道路）の中から、早く着く方をえらぶ
+    const far = to.outside && !to.air ? to : from.outside && !from.air ? from : null;
+    if (far) for (const n of this.localOut) if (n !== far && n.x > 0 === far.x > 0) { const r = this.roads.route(spot(far === from ? n : from), spot(far === to ? n : to)); if (r && (!route || r.time < route.time)) { route = r; if (far === from) from = n; else to = n; } }
     // バスや電車と、車をくらべて、楽な方をえらぶ
     const way = kind !== 'truck' && this.transit ? this.transit.trip(from, to) : null;
     if (way && Math.random() < (route ? 0.92 / (1 + Math.exp((way.time - route.time - 130) / 75)) : 1)) {
@@ -397,7 +402,7 @@ export class City {
       return;
     }
     if (!route) return;
-    for (const st of route.steps) this.roads.edges[st.e].acc[st.dir] += this.weight;
+    for (const st of route.steps) { const e = this.roads.edges[st.e]; e.acc[st.dir] += this.weight; if (e.type === HIGH && !e.fixed) this.toll += this.weight * e.len / 1000; }
     if (home && home.b && kind !== 'shop') {
       home.b.crush += (1 - home.b.crush) * 0.35;
       const late = route.time / Math.max(route.free, 8);
@@ -463,7 +468,7 @@ export class City {
           jam: -clamp((b.late - 1.08) * 45, 0, 34),
           job: -this.jobless * 70,
           shop: -shopLack * 18,
-          noise: e && e.type === 1 && b.lv === 0 ? -5 : 0,
+          noise: (e && e.type === 1 && b.lv === 0 ? -5 : 0) - this.hum(l),
           power: b.dark ? -26 : 0,
           water: b.dry ? -26 : 0,
           air: -clamp((this.airAt(l.x, l.z) - 4) * 1.3, 0, 34),
@@ -557,6 +562,12 @@ export class City {
     return true;
   }
 
+  /** 高速道路の音。75mより近い家は、うるさく感じる（トンネルの中の音は聞こえない） */
+  hum(l) {
+    if (l.hv !== this.roads.version) { l.hv = this.roads.version; const r = this.roads.nearestHigh(l.x, l.z, 75); l.hum = r && !r.buried ? 9 * (1 - r.d / 75) : 0; }
+    return l.hum;
+  }
+
   roadKeep() {
     let v = 0;
     for (const e of this.roads.liveEdges()) if (!e.fixed) v += (e.len + e.water * (BRIDGE - 1)) * ROAD[e.type].keep;
@@ -576,16 +587,18 @@ export class City {
       clean: this.clean ? -J.factory * 9000 : 0,
       fare: this.transit ? this.transit.income() : 0,
       transit: this.transit ? -this.transit.keep() : 0,
+      toll: (this.tollLast ?? this.toll) * TOLL,
       port: this.port ? this.port.income() : 0,
       portKeep: this.port ? -this.port.keep() : 0,
     };
-    r.total = r.home + r.shop + r.factory + r.road + r.service + r.fac + r.clean + r.fare + r.transit + r.port + r.portKeep;
+    r.total = r.home + r.shop + r.factory + r.road + r.service + r.fac + r.clean + r.fare + r.transit + r.toll + r.port + r.portKeep;
     return r;
   }
 
   settle() {
     if (this.transit) this.transit.settle();
     if (this.port) this.port.settle();
+    this.tollLast = this.toll; this.toll = 0;
     const r = this.budget();
     this.money += r.total;
     this.last = r;
@@ -617,6 +630,10 @@ export class City {
         const p = worst.pts[Math.floor(worst.pts.length / 2)], q = worst.pts[Math.floor(worst.pts.length / 2) - 1] || p;
         this.say(this.hour === 9 ? '道がこんでいて、会社に遅れそう！' : '帰り道がこんでいて、なかなか帰れない…', { x: (p.x + q.x) / 2, z: (p.z + q.z) / 2 }, 'bad', 82, 'jam');
       }
+    }
+    if (this.hour === 9 && this.pop >= ROAD[HIGH].need && !this.roads.hasHigh) {
+      const n = this.localOut.find(k => { const e = this.roads.edges[k.edges[0]]; return Math.max(this.roads.load(e, 0), this.roads.load(e, 1)) > 0.9; });
+      if (n) this.say('となり町への道が、大渋滞だよ！「道」で高速道路が作れるよ', { x: Math.sign(n.x) * 960, z: n.z }, 'bad', 200, 'needhigh');
     }
     if (this.hour === 8 && this.transit) {
       const l = this.transit.lines.slice().sort((a, b) => b.load - a.load)[0];

@@ -1,7 +1,7 @@
 // 3D表示。同じ形はまとめて1回で描く（InstancedMesh）ので、街が大きくなっても軽い
 import * as THREE from '../lib/three.module.js';
 import { heightGrid, heightAt, fbm, isFlat, isWater, HALF, WATER_Y, natural, blockCenter, DIG } from './terrain.js';
-import { ROAD, pointAt } from './roads.js';
+import { ROAD, HIGH, pointAt } from './roads.js';
 import { LOT_W, LOT_D, FAC, MOVE } from './buildings.js';
 import { TILE, NT } from './land.js';
 import { PC } from './sim.js';
@@ -30,7 +30,7 @@ class Geo {
   /** 上を向いた四角。並び順がどちらでも表になる */
   flat(a, b, c, d, y, col) {
     const cr = (b.x - a.x) * (c.z - a.z) - (b.z - a.z) * (c.x - a.x);
-    const P = [a, b, c, d].map(q => [q.x, y, q.z]), up = [0, 1, 0];
+    const P = [a, b, c, d].map(q => [q.x, y + (q.h || 0), q.z]), up = [0, 1, 0];
     if (cr > 0) this.quad(P[3], P[2], P[1], P[0], col, up); else this.quad(P[0], P[1], P[2], P[3], col, up);
   }
   box(x, y, z, w, h, d, col) {
@@ -76,12 +76,12 @@ class Batch {
   }
   begin() { this.n = 0; }
   /** x,y,z=場所 / w,h,d=大きさ / (dx,dz)=正面の向き */
-  add(x, y, z, w, h, d, dx, dz, r, g, b, style = 0, seed = 0) {
+  add(x, y, z, w, h, d, dx, dz, r, g, b, style = 0, seed = 0, tilt = 0) { // tilt=前が上がる坂（1m進むと何m登るか）
     if (this.n >= this.cap) this.grow(this.cap * 2);
     const i = this.n++, a = this.mesh.instanceMatrix.array, o = i * 16;
     a[o] = dz * w; a[o + 1] = 0; a[o + 2] = -dx * w; a[o + 3] = 0;
     a[o + 4] = 0; a[o + 5] = h; a[o + 6] = 0; a[o + 7] = 0;
-    a[o + 8] = dx * d; a[o + 9] = 0; a[o + 10] = dz * d; a[o + 11] = 0;
+    a[o + 8] = dx * d; a[o + 9] = tilt * d; a[o + 10] = dz * d; a[o + 11] = 0;
     a[o + 12] = x; a[o + 13] = y; a[o + 14] = z; a[o + 15] = 1;
     const c = this.mesh.instanceColor.array, p = i * 3;
     c[p] = r; c[p + 1] = g; c[p + 2] = b;
@@ -218,12 +218,13 @@ export class View {
     g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setAttribute('color', new THREE.BufferAttribute(col, 3));
     g.setIndex(idx); g.computeVertexNormals(); this.terra = g;
     // 25枚に分けて、画面の外の地形は描かない
+    this.scene.add(this.land = new THREE.Group());
     for (const ix of part) {
       const p = new THREE.BufferGeometry(), box = new THREE.Box3(), v = new THREE.Vector3();
       for (const k in g.attributes) p.setAttribute(k, g.attributes[k]);
       p.setIndex(ix); for (const k of ix) box.expandByPoint(v.fromBufferAttribute(g.attributes.position, k));
       p.boundingBox = box; p.boundingSphere = box.getBoundingSphere(new THREE.Sphere());
-      this.scene.add(new THREE.Mesh(p, this.vert));
+      this.land.add(new THREE.Mesh(p, this.vert));
     }
     const water = new THREE.Mesh(new THREE.PlaneGeometry(9000, 9000), this.waterMat = new THREE.MeshLambertMaterial({ color: 0x4f93ad }));
     water.rotation.x = -Math.PI / 2; water.position.y = WATER_Y;
@@ -389,8 +390,8 @@ export class View {
     if (this._natV !== roads.version || this._natR !== roads || this._natT !== transit.version || this._natA !== roads.airport) {
       this._natV = roads.version; this._natA = roads.airport; const port = roads.airport, inPort = (x, z, r) => !!port && port.inside(x, z, r); this._natR = roads; this._natT = transit.version;
       for (const f of this.fields) f.cut = !!roads.nearestEdge(f.x, f.z, 24) || inPort(f.x, f.z, 26);
-      for (const t of this.trees) t.cut = !!roads.nearestEdge(t.x, t.z, 13) || !!transit.nearRail(t.x, t.z, 9) || inPort(t.x, t.z, 8);
-      let ch = false; for (const t of this.hills) { const l = transit.nearRail(t.x, t.z, 10), r = !!l && t.y < l.y + 6 && t.y + t.size > l.y - 2; if (r !== !!t.rail) { t.rail = r; ch = true; } }
+      for (const t of this.trees) t.cut = !!roads.nearestEdge(t.x, t.z, 13) || !!transit.nearRail(t.x, t.z, 9) || !!roads.nearestHigh(t.x, t.z, 12) || inPort(t.x, t.z, 8);
+      let ch = false; for (const t of this.hills) { const l = transit.nearRail(t.x, t.z, 10), q = roads.nearestHigh(t.x, t.z, 13), at = y => t.y < y + 6 && t.y + t.size > y - 2, r = (!!l && at(l.y)) || (!!q && at(q.y)); if (r !== !!t.rail) { t.rail = r; ch = true; } }
       if (ch) this.hillTrees();
     }
     const used = (x, z, r) => { for (const l of lots.near(x, z, r + 12)) if (l.b && Math.hypot(l.x - x, l.z - z) < r + 11) return true; return false; };
@@ -420,8 +421,8 @@ export class View {
   // ---------- 道路 ----------
   setRoads(roads) {
     const G = new Geo(), asphalt = C(0x565b61), asphalt2 = C(0x4b5057), walk = C(0xb7b4aa), white = C(0xeeeeea), yellow = C(0xe0b03a), conc = C(0x9ea3a4), curb = C(0x8f8d86);
-    const at = (e, s) => { const p = pointAt(e, s); return { x: p.x, z: p.z, nx: p.dz, nz: -p.dx }; };
-    const off = (p, o) => ({ x: p.x + p.nx * o, z: p.z + p.nz * o });
+    const at = (e, s) => { const p = pointAt(e, s); return { x: p.x, z: p.z, h: p.y, nx: p.dz, nz: -p.dx }; };
+    const off = (p, o) => ({ x: p.x + p.nx * o, z: p.z + p.nz * o, h: p.h });
     // 曲線にそって細長い帯をはる
     const strip = (e, s0, s1, o0, o1, y, col) => {
       const st = [s0]; for (const c of e.cum) if (c > s0 + 0.3 && c < s1 - 0.3) st.push(c); st.push(s1);
@@ -429,7 +430,9 @@ export class View {
       for (let i = 1; i < st.length; i++) { const b = at(e, st[i]); G.flat(off(a, o0), off(b, o0), off(b, o1), off(a, o1), y, col); a = b; }
     };
     this.b.pole.begin(); this.b.lampPost.begin(); this.lights = [];
+    const H = new Geo();
     for (const e of roads.liveEdges()) {
+      if (e.type === HIGH) { this.highway(G, H, roads, e, at, off, strip); continue; }
       const R = ROAD[e.type], a = e.trimA, b = e.len - e.trimB, col = e.type ? asphalt2 : asphalt;
       strip(e, a, b, -R.hw, R.hw, Y.walk, walk);
       strip(e, a, b, -R.cw - 0.22, R.cw + 0.22, Y.road - 0.015, curb);
@@ -473,15 +476,21 @@ export class View {
     // 交差点と曲がり角
     for (const n of roads.nodes) {
       if (n.edges.length < 2 || n.r === 0) continue;
+      const hi = n.hi, N0 = { x: n.x, z: n.z, h: n.y };
       const E = n.edges.map(i => roads.edges[i]).map(e => ({ e, a: roads.dirFrom(e, n.id), at: at(e, e.a === n.id ? e.trimA : e.len - e.trimB) })).sort((p, q) => p.a - q.a);
-      for (const [w, y, col] of [['hw', Y.walk, walk], ['cw', Y.road, E.some(k => k.e.type) ? asphalt2 : asphalt]]) {
+      for (const [w, y, col] of [['hw', Y.walk, hi ? conc : walk], ['cw', Y.road, E.some(k => k.e.type) ? asphalt2 : asphalt]]) {
         const ring = [];
         for (const k of E) {
           const h = ROAD[k.e.type][w], u = off(k.at, h), v = off(k.at, -h), cx = Math.cos(k.a), cz = Math.sin(k.a);
           const sd = p => cx * (p.z - n.z) - cz * (p.x - n.x);
           ring.push(...(sd(u) < sd(v) ? [u, v] : [v, u]));
         }
-        for (let i = 0; i < ring.length; i++) { const p = ring[i], q = ring[(i + 1) % ring.length]; G.flat({ x: n.x, z: n.z }, p, q, { x: n.x, z: n.z }, y + (w === 'cw' ? 0.004 : 0), col); }
+        if (hi && w === 'hw') for (let i = 0; i < ring.length; i++) { // 高架の合流：下の面と、かべ
+          const p = ring[i], q = ring[(i + 1) % ring.length], lo = n.y - 1.4, top = n.y + 1; G.tri([n.x, lo, n.z], [p.x, lo, p.z], [q.x, lo, q.z], conc); G.tri([n.x, lo, n.z], [q.x, lo, q.z], [p.x, lo, p.z], conc);
+          if (i % 2) { const a = [p.x, lo, p.z], b = [q.x, lo, q.z], c = [q.x, top, q.z], d = [p.x, top, p.z]; G.quad(a, b, c, d, conc); G.quad(d, c, b, a, conc); }
+          const s = k => ({ x: k.x + .55 * n.y, z: k.z - .5 * n.y }); H.flat(s(N0), s(p), s(q), s(N0), Y.shade, conc);
+        }
+        for (let i = 0; i < ring.length; i++) { const p = ring[i], q = ring[(i + 1) % ring.length]; G.flat(N0, p, q, N0, y + (w === 'cw' ? 0.004 : 0), col); }
       }
       // 信号機
       if (n.signal) n.edges.forEach((ei, i) => {
@@ -499,8 +508,50 @@ export class View {
     if (this.roadMesh) { this.scene.remove(this.roadMesh); this.roadMesh.geometry.dispose(); }
     this.roadMesh = new THREE.Mesh(G.build(), this.vert);
     this.scene.add(this.roadMesh);
+    if (this.highShade) { this.scene.remove(this.highShade); this.highShade.geometry.dispose(); this.highShade = null; }
+    if (H.p.length) { const m = this.railShadeMat || (this.railShadeMat = new THREE.MeshBasicMaterial({ color: 0x1a2a3c, transparent: true, opacity: 0.22, depthWrite: false })); this.highShade = new THREE.Mesh(H.build(), m); this.highShade.renderOrder = 5; this.scene.add(this.highShade); }
     this.roads = roads;
     if (this.heat) this.setHeat(true);
+  }
+
+  /** 高速道路：高架・坂・料金所・トンネルの入口。H=地面に落ちる影 */
+  highway(G, H, roads, e, at, off, strip) {
+    const R = ROAD[HIGH], asph = C(0x474c53), conc = C(0xb9bbb6), conc2 = C(0x9a9d99), white = C(0xeeeeea), green = C(0x0c7a4c), dark = C(0x0a0c0f), yellow = C(0xe8b82e);
+    const two = (a, b, c, d, col) => { G.quad(a, b, c, d, col); G.quad(d, c, b, a, col); };
+    const box = (p, o, w, d, y0, y1, col) => { const q = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([a, b]) => { const u = off(p, o + a * w / 2); return { x: u.x - p.nz * b * d / 2, z: u.z + p.nx * b * d / 2 }; }); for (let i = 0; i < 4; i++) { const a = q[i], b = q[(i + 1) % 4]; two([a.x, y0, a.z], [b.x, y0, b.z], [b.x, y1, b.z], [a.x, y1, a.z], col); } G.flat(q[0], q[1], q[2], q[3], y1, col); };
+    const A = roads.nodes[e.a], B = roads.nodes[e.b], a = e.trimA, b = e.len - e.trimB, S = [a]; for (const c of e.cum) if (c > a + 0.5 && c < b - 0.5) S.push(c); S.push(b);
+    const P = S.map(s => { const p = at(e, s); p.g = heightAt(p.x, p.z); p.s = s; p.in = p.g > p.h + 0.6; p.deep = p.g > p.h + 6.6; return p; });
+    for (let i = 1; i < P.length; i++) {
+      const p = P[i - 1], q = P[i]; if (p.deep && q.deep) continue; // 山の中は見えないので、作らない
+      const s0 = p.s, s1 = q.s, solid = Math.max(p.h, q.h) < 3.4, lo = v => (solid ? -0.4 : v.h - 1.4), wall = (o, y0, y1, col) => { const u = off(p, o), v = off(q, o); two([u.x, y0(p), u.z], [v.x, y0(q), v.z], [v.x, y1(q), v.z], [u.x, y1(p), u.z], col); };
+      strip(e, s0, s1, -R.cw, R.cw, Y.road, asph);
+      for (const sd of [-1, 1]) {
+        wall(sd * R.hw, lo, v => v.h + 1.05, conc); wall(sd * (R.hw - .35), v => v.h, v => v.h + 1.05, conc); strip(e, s0, s1, sd * (R.hw - .35), sd * R.hw, 1.05, conc); strip(e, s0, s1, sd * R.cw, sd * (R.hw - .35), Y.road, conc2);
+        strip(e, s0, s1, sd * (R.cw - .35), sd * (R.cw - .2), Y.mark, white); if (i % 2) strip(e, s0, s1, sd * 3.67, sd * 3.83, Y.mark, white);
+      }
+      wall(-.2, v => v.h, v => v.h + .85, conc2); wall(.2, v => v.h, v => v.h + .85, conc2); strip(e, s0, s1, -.2, .2, .85, conc2);
+      if (!solid) { const k = [off(p, -R.hw), off(q, -R.hw), off(q, R.hw), off(p, R.hw)].map((v, j) => [v.x, (j % 3 ? q : p).h - 1.4, v.z]); two(...k, conc2); if (i > 1 && Math.max(P[i - 2].h, p.h) < 3.4 || i + 1 < P.length && Math.max(P[i + 1].h, q.h) < 3.4) { const v = i > 1 && P[i - 2].h < p.h ? p : q; box(v, 0, R.hw * 2, .6, -.4, v.h - 1.2, conc2); } }
+      if (p.in && q.in) { for (const sd of [-1, 1]) wall(sd * (R.hw + .7), v => v.h - 1, v => v.h + 6.6, conc2); strip(e, s0, s1, -R.hw - .7, R.hw + .7, 6.6, conc2); }
+      if (p.in !== q.in) { // トンネルの入口
+        const v = p.in ? p : q, w = R.hw - .1, u0 = off(v, -w), u1 = off(v, w), y = v.h; two([u0.x, y - .5, u0.z], [u1.x, y - .5, u1.z], [u1.x, y + 5.8, u1.z], [u0.x, y + 5.8, u0.z], dark);
+        for (const sd of [-1, 1]) box(v, sd * (R.hw + .7), 1.6, 1.8, y - 3, y + 7.6, conc); box(v, 0, R.hw * 2 + 3, 1.8, y + 5.6, y + 7.6, conc);
+      }
+      const m = (p.h + q.h) / 2; if (m > 1.5 && Math.max(p.g, q.g) < 1.5) { const k = v => ({ x: v.x + .55 * v.h, z: v.z - .5 * v.h }); H.flat(k(off(p, -R.hw)), k(off(q, -R.hw)), k(off(q, R.hw)), k(off(p, R.hw)), Y.shade, dark); }
+    }
+    // 柱。下の道や線路のじゃまになる所には立てない。大通りの上では、まん中に細い柱を立てる
+    for (let s = a + 9; s < b - 4; s += 28) for (const t of [0, 7, -7]) {
+      const p = at(e, Math.max(a + 2, Math.min(b - 2, s + t))), g = heightAt(p.x, p.z); if (p.h < 3.6 || g > p.h - 2.6) break;
+      const r = roads.nearestEdge(p.x, p.z, 12), over = r && r.d < ROAD[r.e.type].hw + 1, mid = over && r.e.type === 1 && r.d < .6; if (over && !mid) continue;
+      if (roads.rails && roads.rails().some(l => l.y < p.h && l.poly.pts.some(q => Math.abs(q.x - p.x) < 9 && Math.abs(q.z - p.z) < 9))) continue;
+      const o = roads.nearestEdge(p.x, p.z, 9, true); if (o && o.e !== e && pointAt(o.e, o.s).y < p.h - 3) continue;
+      box(p, 0, mid ? 1 : 2.2, 2.2, isWater(p.x, p.z) ? -9 : Math.min(-.4, g - 1), p.h - 2.4, conc2); box(p, 0, R.hw * 2 - 2.4, 1.9, p.h - 2.5, p.h - 1.4, conc2); break;
+    }
+    let sd = 1; for (let s = a + 20; s < b - 8; s += 40) { const p = at(e, s); if (heightAt(p.x, p.z) > p.h + .5 || Math.abs(p.x) > HALF + 400) continue; sd = -sd; const u = off(p, sd * (R.hw - .15)), v = off(p, sd * (R.hw - 1.4)); this.b.lampPost.add(u.x, p.h, u.z, .22, 8.4, .22, p.nx, p.nz, .5, .53, .55); this.b.lampPost.add(v.x, p.h + 8.3, v.z, .35, .14, 2.6, p.nx, p.nz, .5, .53, .55); }
+    // 出入口の料金所と、行き止まり
+    for (const [n, s, m] of [[A, 16, 1], [B, e.len - 16, -1]]) {
+      if (!n.hi) { const p = at(e, s); for (const o of [-R.hw + .1, 0, R.hw - .1]) box(p, o, .5, 3, 0, 5.3, conc); box(p, 0, R.hw * 2 + 2, 5, 5.3, 5.8, C(0xe4e6e4)); box(p, 0, R.hw * 2 + 2.1, 3.4, 5.8, 7.5, green); for (const o of [-3.8, 3.8]) box(p, o, 4.6, 3.5, 6.35, 6.95, white); }
+      else if (n.edges.length === 1 && !n.outside) { const p = at(e, m > 0 ? .5 : e.len - .5); for (let i = -4; i < 4; i++) box(p, (i + .5) * R.hw / 4, R.hw / 4, .5, p.h, p.h + 1.5, i % 2 ? yellow : dark); }
+    }
   }
 
   // ---------- 線路・駅・バス停 ----------
@@ -532,7 +583,7 @@ export class View {
       // 橋げたの下の面と、柱
       for (let s = 14; s < L.len - 6; s += 25) {
         const p = at(l, s); if (Math.abs(p.x) > HALF + 260 || heightAt(p.x, p.z) > y - 2) continue;
-        for (const o of [-3.7, 3.7]) { const u = off(p, o), r = roads.nearestEdge(u.x, u.z, 9); if (r && r.d < ROAD[r.e.type].cw + 0.7) continue; obox(p, o, 1.2, 1.6, isWater(u.x, u.z) ? -8 : -1, y - 1.3, conc2); }
+        for (const o of [-3.7, 3.7]) { const u = off(p, o), r = roads.nearestEdge(u.x, u.z, 9), k = roads.nearestHigh(u.x, u.z, 10); if ((r && r.d < ROAD[r.e.type].cw + 0.7) || (k && k.y < y)) continue; obox(p, o, 1.2, 1.6, isWater(u.x, u.z) ? -8 : -1, y - 1.3, conc2); }
         obox(p, 0, 8.8, 1.6, y - 2.4, y - 1.3, conc2);
       }
       for (const st of l.stops) if (!st.out) {
@@ -663,13 +714,13 @@ export class View {
     if (t.kind === 'train') { this.transit.carAt(t.t, 0, o); t.x = o.x; t.z = o.z; t.y = o.y; t.dx = o.dx; t.dz = o.dz; t.v = t.t.v; return { eye: CAR_L / 2 + .3, up: 2.3, back: 34, high: 13, side: 1.6, y: o.y, tail: 0, look: 40 }; }
     if (t.kind === 'plane') return { eye: 17.6, up: 5.2, back: 58, high: 15, side: 2.6, y: t.y + (this.port ? this.port.y : 0), tail: 0, look: 60 };
     if (t.look) return { eye: .25, up: t.kid ? 1.12 : 1.5, back: 3.4, high: 2.3, side: .1, y: Y.walk, tail: 0, look: 6 };
-    return { eye: .3, up: t.len > 6 ? 2.5 : 1.55, back: 12, high: 5.2, side: t.len > 6 ? 1.3 : 1, y: 0, tail: t.len / 2, look: 30 };
+    return { eye: .3, up: t.len > 6 ? 2.5 : 1.55, back: 12, high: 5.2, side: t.len > 6 ? 1.3 : 1, y: t.y || 0, tail: t.len / 2, look: 30 };
   }
 
   setLights(traffic) {
     this.time5 = traffic.time * 1.2;
     const B = this.b.lamp; B.begin();
-    for (const p of traffic.special) { const on = Math.floor(traffic.time * 5) % 2, f = p.kind === 'fire'; for (const sd of [-1, 1]) B.add(p.x - p.dx * 2 + p.dz * sd * .5, f ? 3.1 : p.kind === 'amb' ? 2.6 : 1.65, p.z - p.dz * 2 - p.dx * sd * .5, .6, .35, .4, p.dx, p.dz, sd > 0 === !!on ? 1 : .35, .03, .02); }
+    for (const p of traffic.special) { const on = Math.floor(traffic.time * 5) % 2, f = p.kind === 'fire'; for (const sd of [-1, 1]) B.add(p.x - p.dx * 2 + p.dz * sd * .5, (p.y || 0) + (f ? 3.1 : p.kind === 'amb' ? 2.6 : 1.65), p.z - p.dz * 2 - p.dx * sd * .5, .6, .35, .4, p.dx, p.dz, sd > 0 === !!on ? 1 : .35, .03, .02); }
     for (const l of this.lights) {
       const c = traffic.light(l.n, l.i), sx = l.dz, sz = -l.dx;
       // 日本の信号は横ならび：左から青・黄・赤
@@ -690,7 +741,7 @@ export class View {
       const col = color(this.roads.load(e, d)), w = ROAD[e.type].cw, sg = d ? -1 : 1;
       for (let i = 1; i < e.pts.length; i++) {
         const p = pointAt(e, e.cum[i - 1] + 0.01), q = pointAt(e, e.cum[i]);
-        const f = (k, o) => ({ x: k.x + k.dz * o * sg, z: k.z - k.dx * o * sg });
+        const f = (k, o) => ({ x: k.x + k.dz * o * sg, z: k.z - k.dx * o * sg, h: k.y });
         G.flat(f(p, 0.15), f(q, 0.15), f(q, w), f(p, w), Y.heat, col);
       }
     }
@@ -706,7 +757,7 @@ export class View {
     const G = new Geo(), col = C(P.ok ? 0x2f7fe0 : 0xe04a3a), R = ROAD[P.type], n = Math.max(1, P.poly.pts.length - 1);
     for (let i = 1; i <= n; i++) {
       const p = pointAt(P.poly, P.poly.cum[i - 1] + 0.01), q = pointAt(P.poly, P.poly.cum[i]);
-      const f = (k, o) => ({ x: k.x + k.dz * o, z: k.z - k.dx * o });
+      const f = (k, o) => ({ x: k.x + k.dz * o, z: k.z - k.dx * o, h: k.y });
       G.flat(f(p, -R.hw), f(q, -R.hw), f(q, R.hw), f(p, R.hw), Y.plan, col);
     }
     const disc = (x, z, r) => { for (let i = 0; i < 16; i++) { const a = i / 8 * Math.PI, b = (i + 1) / 8 * Math.PI; G.flat({ x, z }, { x: x + Math.cos(a) * r, z: z + Math.sin(a) * r }, { x: x + Math.cos(b) * r, z: z + Math.sin(b) * r }, { x, z }, Y.plan + 0.1, col); } };
@@ -909,14 +960,14 @@ export class View {
     const col = h => { let v = c.get(h); if (!v) c.set(h, v = C(h)); return v; };
     for (const k of tr.cars) {
       if (k === hideId) continue;
-      if (k.kind === 'bus') { const q = col(COLORS[k.line.c][1]), x = k.x - k.dx * 4.5, z = k.z - k.dz * 4.5; bus.add(x, Y.road, z, 2.3, 3, 9, k.dx, k.dz, .92, .92, .88); band.add(x, 1.05, z, 2.36, .42, 8.9, k.dx, k.dz, q.r, q.g, q.b); continue; }
+      if (k.kind === 'bus') { const q = col(COLORS[k.line.c][1]), x = k.x - k.dx * 4.5, z = k.z - k.dz * 4.5; const tl = k.pitch || 0, y = (k.y || 0) - tl * 4.5; bus.add(x, y + Y.road, z, 2.3, 3, 9, k.dx, k.dz, .92, .92, .88, 0, 0, tl); band.add(x, y + 1.05, z, 2.36, .42, 8.9, k.dx, k.dz, q.r, q.g, q.b, 0, 0, tl); continue; }
       const q = col(k.color), t = k.kind === 'truck' || k.kind === 'dust', B = t ? truck : car, L = k.len;
       // s は車の前の端なので、真ん中は半分うしろ
-      B.add(k.x - k.dx * L / 2, Y.road, k.z - k.dz * L / 2, t ? 2.2 : 1.75, t ? 3 : 1.5, L, k.dx, k.dz, q.r, q.g, q.b);
+      const tl = k.pitch || 0; B.add(k.x - k.dx * L / 2, Y.road + (k.y || 0) - tl * L / 2, k.z - k.dz * L / 2, t ? 2.2 : 1.75, t ? 3 : 1.5, L, k.dx, k.dz, q.r, q.g, q.b, 0, 0, tl);
     }
-    for (const p of tr.special) { const f = p.kind === 'fire', L = f ? 7.6 : 4.6; if (p.kind === 'amb') { const x = p.x - p.dx * 2.8, z = p.z - p.dz * 2.8; truck.add(x, Y.road, z, 2, 2.5, 5.6, p.dx, p.dz, .95, .95, .95); band.add(x, 1.1, z, 2.06, .32, 5.5, p.dx, p.dz, .82, .05, .05); continue; } (f ? truck : car).add(p.x - p.dx * L / 2, Y.road, p.z - p.dz * L / 2, f ? 2.3 : 1.8, f ? 3 : 1.55, L, p.dx, p.dz, ...(f ? [.78, .03, .03] : [.95, .95, .95])); if (!f) band.add(p.x - p.dx * L / 2, .35, p.z - p.dz * L / 2, 1.86, .5, L * .98, p.dx, p.dz, .03, .03, .04); }
+    for (const p of tr.special) { const f = p.kind === 'fire', L = f ? 7.6 : 4.6, h = p.y || 0; if (p.kind === 'amb') { const x = p.x - p.dx * 2.8, z = p.z - p.dz * 2.8; truck.add(x, Y.road + h, z, 2, 2.5, 5.6, p.dx, p.dz, .95, .95, .95); band.add(x, 1.1 + h, z, 2.06, .32, 5.5, p.dx, p.dz, .82, .05, .05); continue; } (f ? truck : car).add(p.x - p.dx * L / 2, Y.road + h, p.z - p.dz * L / 2, f ? 2.3 : 1.8, f ? 3 : 1.55, L, p.dx, p.dz, ...(f ? [.78, .03, .03] : [.95, .95, .95])); if (!f) band.add(p.x - p.dx * L / 2, .35 + h, p.z - p.dz * L / 2, 1.86, .5, L * .98, p.dx, p.dz, .03, .03, .04); }
     const o = this._o || (this._o = {});
-    if (X) for (const l of X.rails) { const q = col(COLORS[l.c][1]); for (const t of l.trains) for (let j = 0; j < l.cars; j++) { X.carAt(t, j, o); if (heightAt(o.x, o.z) > o.y + 6) continue; train.add(o.x, o.y + .15, o.z, 2.75, 3.3, CAR_L - .35, o.dx, o.dz, .8, .83, .85); band.add(o.x, o.y + 1.2, o.z, 2.81, .42, CAR_L - .8, o.dx, o.dz, q.r, q.g, q.b); } }
+    if (X) for (const l of X.rails) { const q = col(COLORS[l.c][1]); for (const t of l.trains) for (let j = 0; j < l.cars; j++) { X.carAt(t, j, o); if (heightAt(o.x, o.z) > o.y + 6 && !(this.ride && this.ride.dark)) continue; train.add(o.x, o.y + .15, o.z, 2.75, 3.3, CAR_L - .35, o.dx, o.dz, .8, .83, .85); band.add(o.x, o.y + 1.2, o.z, 2.81, .42, CAR_L - .8, o.dx, o.dz, q.r, q.g, q.b); } }
     const near = this.ride ? !(this.ride.car.y > 60) : this.cam.dist < 700;
     // 駅やバス停で待っている人。こんでいる路線ほど多い
     if (near && X) for (const l of X.lines) { const T = l.kind === 'rail', n = Math.min(T ? 26 : 6, Math.ceil(l.load * (T ? 14 : 4))); if (n) for (const s of l.stops) if (!s.out && Math.hypot(s.x - this.cam.x, s.z - this.cam.z) < 500) for (let i = 0; i < n; i++) {
@@ -967,19 +1018,19 @@ export class View {
       const t = r.car, E = this.pose(r), kk = 1 - Math.exp(-dt * (t.look ? 4 : 7));
       if (r.dx * t.dx + r.dz * t.dz < -.8) { r.dx = t.dx; r.dz = t.dz; } // 電車のおりかえし
       r.dx += (t.dx - r.dx) * kk; r.dz += (t.dz - r.dz) * kk; r.pitch = (r.pitch || 0) + ((t.pitch || 0) - (r.pitch || 0)) * kk;
-      const l = Math.hypot(r.dx, r.dz) || 1, a = Math.atan2(r.dz / l, r.dx / l) + r.look, fx = Math.cos(a), fz = Math.sin(a);
+      const l = Math.hypot(r.dx, r.dz) || 1, a = Math.atan2(r.dz / l, r.dx / l) + (r.dark && !r.inside ? 0 : r.look), fx = Math.cos(a), fz = Math.sin(a);
       const cx = t.x - t.dx * E.tail, cz = t.z - t.dz * E.tail, y = E.y, tan = Math.tan(r.pitch);
       if (r.inside === 2) { // 窓の席。飛行機は、街が見える側にすわる
         const sd = t.kind === 'plane' && this.port && this.port.turn > 0 ? -1 : 1, w = a - sd * (Math.PI / 2 - .25), fw = E.eye * (t.kind === 'plane' ? .6 : .25), gx = Math.cos(w), gz = Math.sin(w); cam.position.set(cx + t.dz * E.side * sd + t.dx * fw, y + E.up - (t.kind === 'plane' ? .9 : 0), cz - t.dx * E.side * sd + t.dz * fw);
         cam.lookAt(cam.position.x + gx * 30, cam.position.y + (t.kind === 'plane' ? -7 * Math.min(1, t.y / 60) : 0) + r.up * 20, cam.position.z + gz * 30);
       } else if (r.inside) { cam.position.set(cx + t.dx * E.eye, y + E.up + tan * E.eye, cz + t.dz * E.eye); cam.lookAt(cam.position.x + fx * 30, cam.position.y + r.up * 20 + tan * 30 - (t.kind === 'plane' ? 5 * Math.min(1, t.y / 60) : 0), cam.position.z + fz * 30); }
-      else { cam.position.set(cx - fx * E.back, y + E.high + r.up * E.back * .7, cz - fz * E.back); if (t.kind === 'plane') cam.position.y = Math.max(cam.position.y, 4); cam.lookAt(cx + fx * 8, y + (t.kind === 'plane' ? 4 : 1.6), cz + fz * 8); }
+      else { cam.position.set(cx - fx * E.back, r.dark ? y + Math.min(E.high, 5.4) : y + E.high + r.up * E.back * .7, cz - fz * E.back); if (t.kind === 'plane') cam.position.y = Math.max(cam.position.y, 4); cam.lookAt(cx + fx * 8, y + (t.kind === 'plane' ? 4 : 1.6), cz + fz * 8); }
       if (t.kind === 'plane' && r.inside) { // 機体がかたむいたら、目の場所もいっしょにかたむける（かたむけないと、機体の中に入ってしまう）
         const q = this.seatV || (this.seatV = new THREE.Vector3()), e = this.seatE || (this.seatE = new THREE.Euler()), sd = this.port && this.port.turn > 0 ? -1 : 1;
         q.set(r.inside === 2 ? E.side * sd : 0, r.inside === 2 ? E.up - .9 : E.up, r.inside === 2 ? E.eye * .6 : E.eye).applyEuler(e.set(-(t.pitch || 0), Math.atan2(t.dx, t.dz), t.bank || 0, 'YXZ'));
         cam.position.set(t.x + q.x, y + q.y, t.z + q.z);
       }
-      r.dark = t.kind === 'train' && heightAt(t.x, t.z) > y + 6;
+      r.dark = t.kind === 'train' ? heightAt(t.x, t.z) > y + 6 : t.y > 3 && t.kind !== 'plane' && !t.look && heightAt(t.x, t.z) > t.y + .6; // トンネルの中
       cam.near = 0.4;
     } else {
       const pitch = Math.max(0.2, Math.min(1.5, lerp(lerp(0.3, 0.62, smooth(12, 60, c.dist)), 1.05, smooth(100, 1300, c.dist)) + c.tilt)), up = 1.35 * (1 - smooth(14, 60, c.dist));
@@ -991,15 +1042,54 @@ export class View {
     const high = r && r.car.y > 0 ? Math.min(1, r.car.y / 150) : 0;
     this.scene.fog.near = r ? 500 + high * 900 : 1300 + c.dist * 0.6; this.scene.fog.far = r ? 2300 + high * 2200 : 3300 + c.dist;
     this.fuji.visible = r ? true : pitchSees(cam);
-    cam.updateProjectionMatrix(); cam.updateMatrixWorld();
+    this.tunnel(r); cam.updateProjectionMatrix(); cam.updateMatrixWorld();
   }
 
+  /** トンネルの中。山はかくして、乗り物のまわりにだけ、つつの形のかべとライトを置く */
+  tunnel(r) {
+    const on = !!(r && r.dark); if (this.land) this.land.visible = !on;
+    if (!on) { if (this.tube) this.tube.visible = false; return; }
+    if (!this.tube) {
+      this.tube = new THREE.Group(); this.tubeMat = new THREE.MeshBasicMaterial({ vertexColors: true, fog: false, side: THREE.DoubleSide });
+      for (const rail of [0, 1]) {
+        const G = new Geo(), w = rail ? 4.6 : ROAD[HIGH].hw - .3, k = z => Math.max(.12, 1 - Math.max(0, z) / 260), D = 12, shade = (h, z, m = 1) => C(h).multiplyScalar(k(z) * m);
+        const wall = (x0, y0, x1, y1, z, z1, c) => G.quad([x0, y0, z], [x1, y1, z], [x1, y1, z1], [x0, y0, z1], c);
+        for (let z = -72; z < 264; z += D) {
+          const e = z + D;
+          wall(-w, 0, w, 0, z, e, shade(rail ? 0x4c4842 : 0x3b3f45, z)); wall(-w * .62, 7.2, w * .62, 7.2, z, e, shade(0x4d4c49, z));
+          for (const s of [-1, 1]) {
+            wall(s * w, 0, s * w, 1.1, z, e, shade(0x8d8c86, z)); wall(s * w, 1.1, s * w, 4.6, z, e, shade(0x77746c, z)); wall(s * w, 4.6, s * w * .62, 7.2, z, e, shade(0x5d5b56, z));
+            wall(s * (w - .03), 0, s * (w - .03), 4.6, z, z + .25, shade(0x55534e, z)); // かべのつぎ目
+            wall(s * (w - .4), 4.72, s * (w - .95), 5.05, z + 4, z + 6.4, shade(0xffd58a, z, 1.25)); // ライト
+            wall(s * (w - .05), 2.4, s * (w - .05), 4.5, z + 3, z + 7.4, shade(0xa08a5e, z));
+            if (!rail) { wall(s * (w - .55), .03, s * (w - .7), .03, z, e, shade(0xd8d8d2, z)); wall(s * 3.67, .03, s * 3.83, .03, z, z + 6, shade(0xd8d8d2, z)); wall(s * .2, 0, s * .2, .85, z, e, shade(0x8a8984, z)); }
+          }
+          if (!rail) wall(-.2, .85, .2, .85, z, e, shade(0xa3a29c, z));
+          else { for (const x of [-.72, .72]) wall(x - .05, .16, x + .05, .16, z, e, shade(0xa9adb2, z)); for (let i = 0; i < D; i += 1.5) wall(-1.3, .06, 1.3, .06, z + i, z + i + .35, shade(0x77736b, z)); }
+        }
+        for (const z of [-72, 264]) G.quad([-w, 0, z], [w, 0, z], [w, 7.2, z], [-w, 7.2, z], C(0x0b0c0e));
+        const m = new THREE.Mesh(G.build(), this.tubeMat); m.frustumCulled = false; this.tube.add(m);
+      }
+      this.scene.add(this.tube);
+    }
+    const t = r.car, rail = t.kind === 'train', o = rail ? 0 : ROAD[HIGH].lanes[t.lane || 0] || 0, go = Math.hypot(t.x - (r.px ?? t.x), t.z - (r.pz ?? t.z));
+    r.px = t.x; r.pz = t.z; if (go < 30) r.run = ((r.run || 0) + go) % 12;
+    this.tube.visible = true; this.tube.children[0].visible = !rail; this.tube.children[1].visible = rail;
+    const s = r.run || 0; this.tube.rotation.y = Math.atan2(t.dx, t.dz); this.tube.position.set(t.x - t.dz * o - t.dx * s, t.y + (rail ? -.1 : .06), t.z + t.dx * o - t.dz * s);
+  }
   /** 画面の場所 → 地面の場所 */
   ground(px, py) {
     const v = new THREE.Vector3(px / window.innerWidth * 2 - 1, -(py / window.innerHeight) * 2 + 1, 0.5).unproject(this.camera), o = this.camera.position;
     const d = v.sub(o); if (d.y > -0.001 * d.length()) return null;
     const t = -o.y / d.y;
     return { x: o.x + d.x * t, z: o.z + d.z * t };
+  }
+  /** 画面の場所にある高速道路。高い所にあるので、高さを変えながら調べる */
+  pickHigh(px, py, r = ROAD[HIGH].hw) {
+    if (!this.roads || !this.roads.hasHigh) return null;
+    const g = this.ground(px, py), o = this.camera.position; if (!g) return null;
+    for (let h = 23; h >= 0; h -= 0.7) { const t = h / o.y; if (t >= 1) continue; const k = this.roads.nearestHigh(g.x + (o.x - g.x) * t, g.z + (o.z - g.z) * t, r); if (k && !k.buried && Math.abs(k.y - h) < 0.7) return k; }
+    return null;
   }
   /** 3Dの場所 → 画面の場所 */
   screen(x, y, z) {

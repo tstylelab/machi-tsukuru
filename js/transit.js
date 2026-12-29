@@ -86,8 +86,8 @@ export class Transit {
     }
     if (lvl == null && this.roads.airport && L.pts.some(p => this.roads.airport.inside(p.x, p.z, 14))) { P.bend = true; P.reason = '線路は、空港の上を通れないよ'; return P; }
     // ほかの線路とぶつからない高さをさがす
-    const hit = k => this.rails.some(o => o.lvl === k && o.poly.pts.some(a => Math.abs(a.x) < 1100 && L.pts.some(b => Math.abs(a.x - b.x) < 13 && dist(a, b) < 13)));
-    if (lvl == null) { P.lvl = [0, 1, 2].find(k => !hit(k)); if (P.lvl === undefined) { P.reason = 'ほかの線路が多すぎて、通れないよ'; return P; } } else P.lvl = lvl;
+    const hit = k => this.roads.hitsHigh(L.pts, RAIL_Y + k * LEVEL, 6) || this.rails.some(o => o.lvl === k && o.poly.pts.some(a => Math.abs(a.x) < 1100 && L.pts.some(b => Math.abs(a.x - b.x) < 13 && dist(a, b) < 13)));
+    if (lvl == null) { P.lvl = [0, 1, 2].find(k => !hit(k)); if (P.lvl === undefined) { P.reason = 'ほかの線路や高速道路が多すぎて、通れないよ'; return P; } } else P.lvl = lvl;
     P.y = RAIL_Y + P.lvl * LEVEL;
     P.half = L.pts.map((_, i) => (i && P.stops.some(s => !s.out && Math.abs((L.cum[i] + L.cum[i - 1]) / 2 - s.s) < PLAT + 5) ? 8.6 : 5.2));
     for (let i = 1; i < P.stops.length; i++) P.times.push((P.stops[i].s - P.stops[i - 1].s) / 15 + 10);

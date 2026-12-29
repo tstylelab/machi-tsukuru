@@ -1,6 +1,7 @@
 // 街の保存。この端末のブラウザの中だけに保存する（ネットには送らない）
 import { newBuilding, FAC } from './buildings.js';
 import { HIST } from './sim.js';
+import { HIGH } from './roads.js';
 import { Land } from './land.js';
 import { ground, setCuts } from './terrain.js';
 import { Airport } from './airport.js';
@@ -10,8 +11,8 @@ const r1 = v => Math.round(v * 100) / 100;
 
 export function pack(W) {
   const { roads: R, lots: L, city: C } = W, map = new Map(), nodes = [];
-  for (const n of R.nodes) if (n.edges.length) { map.set(n.id, nodes.length); nodes.push([r1(n.x), r1(n.z), n.outside ? 1 : 0]); }
-  const edges = [...R.liveEdges()].map(e => [map.get(e.a), map.get(e.b), r1(e.cx), r1(e.cz), e.type, e.straight ? 1 : 0, e.fixed ? 1 : 0, r1(e.flow[0]), r1(e.flow[1])]);
+  for (const n of R.nodes) if (n.edges.length) { map.set(n.id, nodes.length); nodes.push([r1(n.x), r1(n.z), n.outside ? 1 : 0, ...(n.hi ? [n.lvl + 1] : [])]); }
+  const edges = [...R.liveEdges()].map(e => [map.get(e.a), map.get(e.b), r1(e.cx), r1(e.cz), e.type, e.straight ? 1 : 0, e.fixed ? 1 : 0, r1(e.flow[0]), r1(e.flow[1]), ...(e.type === HIGH ? [e.lvl] : [])]);
   const lots = L.list.map(l => {
     const a = [r1(l.x), r1(l.z), Math.round(l.dx * 1e4) / 1e4, Math.round(l.dz * 1e4) / 1e4, l.zone];
     if (l.zone === 4) { a.push(l.f, l.b.seed, l.b.broken); if (l.b.move) a.push(l.b.move); }
@@ -20,8 +21,8 @@ export function pack(W) {
     return a;
   });
   return {
-    app: 'machi', v: 5, at: Date.now(), nodes, edges, lots,
-    city: { name: C.name, money: Math.round(C.money), loan: C.loan, tax: C.tax, month: C.month, hour: C.hour, best: C.best, goal: C.goal, last: C.last, pop: C.pop, clean: C.clean, grace: C.grace, grace2: C.grace2, grace3: C.grace3, hist: C.hist, transit: W.transit.pack(), port: R.airport ? R.airport.pack() : null, areas: C.areas.map(a => ({ name: a.name, x: r1(a.x), z: r1(a.z) })), land: R.land.list(), cuts: [...ground.cuts] },
+    app: 'machi', v: 6, at: Date.now(), nodes, edges, lots,
+    city: { name: C.name, money: Math.round(C.money), loan: C.loan, tax: C.tax, month: C.month, hour: C.hour, best: C.best, goal: C.goal, last: C.last, pop: C.pop, clean: C.clean, grace: C.grace, grace2: C.grace2, grace3: C.grace3, hist: C.hist, toll: Math.round(C.toll), tollLast: C.tollLast === null ? null : Math.round(C.tollLast), transit: W.transit.pack(), port: R.airport ? R.airport.pack() : null, areas: C.areas.map(a => ({ name: a.name, x: r1(a.x), z: r1(a.z) })), land: R.land.list(), cuts: [...ground.cuts] },
     cam: { ...W.view.want },
   };
 }
@@ -33,10 +34,10 @@ export function unpack(W, d) {
   const num = (v, a, b, def) => (Number.isFinite(v) ? Math.min(b, Math.max(a, v)) : def);
   setCuts(Array.isArray(d.city.cuts) ? d.city.cuts : []); // 開拓した山
   R.nodes = []; R.edges = [];
-  for (const n of d.nodes) R.addNode(num(n[0], -1600, 1600, 0), num(n[1], -1600, 1600, 0), !!n[2]);
+  for (const n of d.nodes) R.addNode(num(n[0], -1600, 1600, 0), num(n[1], -1600, 1600, 0), !!n[2], (num(n[3], 0, 3, 0) | 0) - 1);
   for (const e of d.edges) {
     if (!R.nodes[e[0]] || !R.nodes[e[1]] || e[0] === e[1]) continue;
-    const o = R.addEdge(e[0], e[1], num(e[2], -3000, 3000, 0), num(e[3], -3000, 3000, 0), e[4] ? 1 : 0, { straight: !!e[5], fixed: !!e[6], flow: [num(e[7], 0, 1e6, 0), num(e[8], 0, 1e6, 0)] });
+    const o = R.addEdge(e[0], e[1], num(e[2], -3000, 3000, 0), num(e[3], -3000, 3000, 0), e[4] === HIGH ? HIGH : e[4] ? 1 : 0, { lvl: num(e[9], 0, 2, 0) | 0, straight: !!e[5], fixed: !!e[6], flow: [num(e[7], 0, 1e6, 0), num(e[8], 0, 1e6, 0)] });
     o.fresh = false;
   }
   R.refresh();
@@ -78,6 +79,7 @@ export function unpack(W, d) {
   C.grace3 = d.v >= 5 ? num(c.grace3, 0, 1e6, 0) : C.month + 12; C.ill = [];
   C.hist = (Array.isArray(c.hist) ? c.hist : []).filter(a => Array.isArray(a) && a.length === 4 && a.every(Number.isFinite)).slice(-HIST);
   C.areas = (Array.isArray(c.areas) ? c.areas : []).filter(a => a && typeof a === 'object').slice(0, 30).map(a => ({ name: String(a.name || '').slice(0, 10) || '地区', x: num(a.x, -1000, 1000, 0), z: num(a.z, -1000, 1000, 0) }));
+  C.toll = num(c.toll, 0, 1e9, 0); C.tollLast = Number.isFinite(c.tollLast) ? num(c.tollLast, 0, 1e9, 0) : null;
   C.air.fill(0);
   W.transit.unpack(c.transit); L.railV = W.transit.version;
   C.scan();
