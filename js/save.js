@@ -2,6 +2,7 @@
 import { newBuilding, FAC } from './buildings.js';
 import { Land } from './land.js';
 import { ground, setCuts } from './terrain.js';
+import { Airport } from './airport.js';
 
 const KEY = n => `machi-slot-${n}`;
 const r1 = v => Math.round(v * 100) / 100;
@@ -18,8 +19,8 @@ export function pack(W) {
     return a;
   });
   return {
-    app: 'machi', v: 3, at: Date.now(), nodes, edges, lots,
-    city: { name: C.name, money: Math.round(C.money), loan: C.loan, tax: C.tax, month: C.month, hour: C.hour, best: C.best, goal: C.goal, last: C.last, pop: C.pop, clean: C.clean, grace: C.grace, grace2: C.grace2, transit: W.transit.pack(), areas: C.areas.map(a => ({ name: a.name, x: r1(a.x), z: r1(a.z) })), land: R.land.list(), cuts: [...ground.cuts] },
+    app: 'machi', v: 4, at: Date.now(), nodes, edges, lots,
+    city: { name: C.name, money: Math.round(C.money), loan: C.loan, tax: C.tax, month: C.month, hour: C.hour, best: C.best, goal: C.goal, last: C.last, pop: C.pop, clean: C.clean, grace: C.grace, grace2: C.grace2, transit: W.transit.pack(), port: R.airport ? R.airport.pack() : null, areas: C.areas.map(a => ({ name: a.name, x: r1(a.x), z: r1(a.z) })), land: R.land.list(), cuts: [...ground.cuts] },
     cam: { ...W.view.want },
   };
 }
@@ -38,6 +39,7 @@ export function unpack(W, d) {
     o.fresh = false;
   }
   R.refresh();
+  R.airport = Airport.unpack(R, d.city.port); if (R.airport) R.airport.link();
   L.list = []; L.hash.clear();
   for (const a of d.lots) {
     const l = { x: num(a[0], -1100, 1100, 0), z: num(a[1], -1100, 1100, 0), dx: num(a[2], -1, 1, 0), dz: num(a[3], -1, 1, 1), e: -1, s: 0, zone: num(a[4], 0, 4, 0) | 0, b: null };

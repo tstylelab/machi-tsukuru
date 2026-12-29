@@ -7,6 +7,7 @@ import { TILE, NT } from './land.js';
 import { PC } from './sim.js';
 import { peopleParts, moodOf } from './people.js';
 import { COLORS, CAR_L, PLAT, LEVEL } from './transit.js';
+import { PORT, GATES } from './airport.js';
 
 const Y = { field: 0.05, pad: 0.09, walk: 0.13, road: 0.17, mark: 0.21, shade: 0.27, heat: 0.3, plan: 0.5 };
 const C = h => new THREE.Color(h);
@@ -385,10 +386,10 @@ export class View {
   placeNature(roads, lots, transit) {
     const B = this.b;
     for (const k of ['field', 'leaf', 'sakura', 'trunk']) B[k].begin();
-    if (this._natV !== roads.version || this._natR !== roads || this._natT !== transit.version) {
-      this._natV = roads.version; this._natR = roads; this._natT = transit.version;
-      for (const f of this.fields) f.cut = !!roads.nearestEdge(f.x, f.z, 24);
-      for (const t of this.trees) t.cut = !!roads.nearestEdge(t.x, t.z, 13) || !!transit.nearRail(t.x, t.z, 9);
+    if (this._natV !== roads.version || this._natR !== roads || this._natT !== transit.version || this._natA !== roads.airport) {
+      this._natV = roads.version; this._natA = roads.airport; const port = roads.airport, inPort = (x, z, r) => !!port && port.inside(x, z, r); this._natR = roads; this._natT = transit.version;
+      for (const f of this.fields) f.cut = !!roads.nearestEdge(f.x, f.z, 24) || inPort(f.x, f.z, 26);
+      for (const t of this.trees) t.cut = !!roads.nearestEdge(t.x, t.z, 13) || !!transit.nearRail(t.x, t.z, 9) || inPort(t.x, t.z, 8);
       let ch = false; for (const t of this.hills) { const l = transit.nearRail(t.x, t.z, 10), r = !!l && t.y < l.y + 6 && t.y + t.size > l.y - 2; if (r !== !!t.rail) { t.rail = r; ch = true; } }
       if (ch) this.hillTrees();
     }
@@ -574,7 +575,99 @@ export class View {
     this.lineMesh = new THREE.Mesh(G.build(), new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.82, depthTest: false })); this.lineMesh.renderOrder = 9; this.scene.add(this.lineMesh);
   }
 
+  // ---------- 空港と飛行機 ----------
+  setAirport(A) {
+    for (const k of ['portMesh', 'portGlow']) if (this[k]) { this.scene.remove(this[k]); this[k].geometry.dispose(); this[k] = null; }
+    this.port = A; if (!A) return;
+    const G = new Geo(), L = new Geo(), y = A.y, W = C(0xf0f0ec), asph = C(0x4c4f54), taxi = C(0x5a5d61), apron = C(0xa3a49f), grass = C(0x86a65c), wallc = C(0x8d8f8b), yellow = C(0xe3b52c), glass = C(0x5f7f95), roof = C(0xdfe3e4), steel = C(0x8b9197), red = C(0xc93a30);
+    const rect = (u0, u1, v0, v1, h, col, g = G) => g.flat(A.at(u0, v0), A.at(u1, v0), A.at(u1, v1), A.at(u0, v1), h, col);
+    const box = (u, v, h0, w, h, d, col, g = G) => { const p = A.at(u, v), t = A.r % 2; g.box(p.x, h0, p.z, t ? d : w, h, t ? w : d, col); };
+    const U = PORT.L, V0 = PORT.V0, V1 = PORT.V1;
+    // 海の上なら、うめ立てた島の壁
+    const edge = [[-U, V0], [U, V0], [U, V1], [-U, V1]].map(q => A.at(...q));
+    for (let i = 0; i < 4; i++) { const a = edge[i], b = edge[(i + 1) % 4]; G.quad([a.x, -13, a.z], [b.x, -13, b.z], [b.x, y, b.z], [a.x, y, a.z], wallc); G.quad([b.x, -13, b.z], [a.x, -13, a.z], [a.x, y, a.z], [b.x, y, b.z], wallc); }
+    rect(-U, U, V0, V1, y, grass); rect(-305, 305, -23, 23, y + .05, asph);
+    for (const s of [-1, 1]) { rect(-303, 303, s * 20.6, s * 21.5, y + .1, W); for (let i = 0; i < 6; i++) for (const e of [-1, 1]) rect(e * 272, e * 298, s * (2.5 + i * 3), s * (4.2 + i * 3), y + .1, W); for (const e of [-1, 1]) rect(e * 215, e * 240, s * 6, s * 10, y + .1, W); }
+    for (let u = -200; u < 200; u += 30) rect(u, u + 17, -.5, .5, y + .1, W);
+    rect(-305, 305, 26, 42, y + .05, taxi); rect(-304, 304, 33.8, 34.2, y + .1, yellow);
+    for (const e of [-1, 1]) { rect(e * 222, e * 304, 20, 30, y + .06, taxi); rect(e * 242, e * 242.4, 4, 34, y + .1, yellow); }
+    rect(-140, 140, 42, 90, y + .05, apron); for (const g of GATES) { rect(g - .2, g + .2, 34, 80, y + .1, yellow); }
+    rect(-205, -140, 42, 90, y + .05, apron); rect(-215, 215, 104, V1, y + .06, taxi);
+    // ターミナル
+    box(0, 94, y, 236, 8, 14, C(0xd9dcda)); box(0, 86.8, y + 2.6, 230, 4.4, .5, glass); box(0, 101.2, y + 1, 230, 6, .5, glass); box(0, 94, y + 8, 242, 1, 20, roof); box(0, 94, y + 9, 80, 4.5, 11, C(0xd9dcda)); box(0, 99.8, y + 10, 76, 2.6, .5, glass); box(0, 94, y + 13.5, 86, .9, 16, roof); box(0, 104.5, y + 5.2, 120, .5, 6, roof);
+    for (const g of GATES) { box(g - 9, 78, y + 3.2, 3, 2.7, 17, C(0xc9cdcc)); box(g - 6.5, 69, y + 3.2, 6, 2.7, 3, C(0xc9cdcc)); box(g - 9, 71, y, .8, 3.3, .8, steel); }
+    for (let u = -200; u < 210; u += 8) if (Math.abs(u) > 126) { rect(u, u + .25, 96, 103, y + .1, W); if (rnd(u) > .35) { const c = C([0xe8e8e4, 0x3a4048, 0xb5352e, 0x2f5f9e][Math.floor(rnd(u + 3) * 4)]); box(u + 4, 99.5, y + .3, 1.8, .8, 4.4, c); box(u + 4, 99.9, y + 1.1, 1.5, .6, 2.3, glass); } }
+    for (const s of [-1, 1]) rect(Math.min(s * 126, s * 212), Math.max(s * 126, s * 212), 95, 104, y + .06, taxi);
+    // 管制塔・格納庫・吹き流し
+    box(160, 72, y, 7, 30, 7, C(0xe2e4e2)); box(160, 72, y + 30, 11, 1, 11, roof); box(160, 72, y + 31, 9.5, 3.6, 9.5, C(0x3e5a6c)); box(160, 72, y + 34.6, 11, .9, 11, roof); box(160, 72, y + 35.5, .5, 6, .5, red); box(160, 72, y, 20, 5, 14, C(0xd0d3d0));
+    box(-178, 74, y, 46, 14, 26, C(0xc4cbcf)); box(-178, 74, y + 14, 48, 1.4, 28, C(0x3c6e9e)); box(-178, 60.8, y, 38, 11, .5, C(0x9aa5ab)); box(250, 52, y, .4, 7, .4, W); box(253, 52, y + 6, 5, 1.1, 1.1, red);
+    // 入口の道と、街の道をつなぐ
+    if (A.spot) { const s = A.spot, dx = s.x - s.gx, dz = s.z - s.gz, l = Math.hypot(dx, dz) || 1, nx = -dz / l * 5, nz = dx / l * 5, bx = s.gx - dx / l * 4, bz = s.gz - dz / l * 4; G.quad([bx + nx, y + .07, bz + nz], [s.x + nx, Y.road - .02, s.z + nz], [s.x - nx, Y.road - .02, s.z - nz], [bx - nx, y + .07, bz - nz], taxi); G.quad([bx - nx, y + .07, bz - nz], [s.x - nx, Y.road - .02, s.z - nz], [s.x + nx, Y.road - .02, s.z + nz], [bx + nx, y + .07, bz + nz], taxi); }
+    this.portMesh = new THREE.Mesh(G.build(), this.vert); this.scene.add(this.portMesh);
+    // 夜のあかり
+    const dot = (u, v, col, w = .8) => box(u, v, y + .1, w, .5, w, col, L), wh = C(0xfff2c0), gr = C(0x46e08a), bl = C(0x4a86ff), rd = C(0xff4a3a);
+    for (let u = -300; u <= 300; u += 25) { dot(u, -23.5, wh); dot(u, 23.5, wh); if (Math.abs(u) < 300) { dot(u, 25.5, bl, .6); dot(u, 42.5, bl, .6); } }
+    for (let v = -20; v <= 20; v += 5) { dot(-306, v, A.d > 0 ? gr : rd); dot(306, v, A.d > 0 ? rd : gr); }
+    box(0, 86.4, y + 3, 226, 3, .3, C(0xffe3a0), L); box(0, 101.6, y + 1.5, 226, 4, .3, C(0xffe3a0), L); box(160, 72, y + 32, 9.8, 1.4, 9.8, C(0xbfe6ff), L); box(160, 72, y + 41.5, .9, .9, .9, rd, L);
+    this.portGlow = new THREE.Mesh(L.build(), this.glowMat || (this.glowMat = new THREE.MeshBasicMaterial({ vertexColors: true }))); this.scene.add(this.portGlow);
+  }
+  /** 置く前の空港。うるさくなる場所もオレンジ色で見せる */
+  setPortPlan(A, ok) {
+    if (this.portPlan) { this.scene.remove(this.portPlan); this.portPlan.geometry.dispose(); this.portPlan.material.dispose(); this.portPlan = null; }
+    if (!A) return;
+    const G = new Geo(), y = Math.max(1.4, A.y + .2), rect = (u0, u1, v0, v1, h, col) => G.flat(A.at(u0, v0), A.at(u1, v0), A.at(u1, v1), A.at(u0, v1), h, col);
+    if (ok !== null) { const m = C(ok ? 0x3f8fe8 : 0xe04a3a); rect(-PORT.L, PORT.L, PORT.V0, PORT.V1, y, m); rect(-300, 300, -20, 20, y + .3, C(0x3c4046)); rect(-120, 120, 88, 102, y + .3, C(0xffffff)); rect(-10, 10, 104, 124, y + .3, C(0xffc928)); rect(-80, 80, PORT.V1, PORT.V1 + 8, y + .3, C(0xffc928)); }
+    const o = C(0xf08a24); for (const s of [-1, 1]) for (let i = 0; i < 6; i++) { const a = PORT.L + i * 80, w = 175 * (1 - i / 9); rect(Math.min(s * a, s * (a + 74)), Math.max(s * a, s * (a + 74)), -w, w, y - .3, o); }
+    for (const [a, b] of [[-175, PORT.V0 - 4], [PORT.V1 + 12, 175]]) rect(-PORT.L, PORT.L, a, b, y - .3, o);
+    this.portPlan = new THREE.Mesh(G.build(), new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.5, depthTest: false })); this.portPlan.renderOrder = 9; this.scene.add(this.portPlan);
+  }
+  /** 飛行機の形。まえが＋z */
+  planeGeo(tail) {
+    const G = new Geo(), W = C(0xf4f5f3), belly = C(0xc9ced1), win = C(0x37495a), t = C(tail), eng = C(0x9aa2a8), dark = C(0x2a2d31), N = 10;
+    const ring = (z, r, dy) => Array.from({ length: N }, (_, i) => { const a = i / N * Math.PI * 2; return [Math.sin(a) * r, 3.5 + dy + Math.cos(a) * r, z]; });
+    const S = [[18, .15, -.5], [17, .95, -.35], [15, 1.6, -.12], [12, 1.95, 0], [-8, 1.95, 0], [-13, 1.45, .45], [-18, .35, 1.2]].map(q => ring(...q));
+    for (let k = 1; k < S.length; k++) for (let i = 0; i < N; i++) { const j = (i + 1) % N, m = (i + .5) / N; G.quad(S[k - 1][i], S[k][i], S[k][j], S[k - 1][j], m > .32 && m < .68 ? belly : W); }
+    const two = (a, b, c, d, col) => { G.quad(a, b, c, d, col); G.quad(d, c, b, a, col); };
+    for (const s of [-1, 1]) {
+      two([s * 1.6, 2.7, 4.5], [s * 17, 3.7, -4.5], [s * 17, 3.7, -6.6], [s * 1.6, 2.7, -3.5], belly); two([s * 17, 3.7, -4.6], [s * 17.6, 5.3, -6], [s * 17.6, 5.3, -7.2], [s * 17, 3.7, -6.6], t);
+      two([s * .8, 4.9, -13.2], [s * 6.4, 5.3, -16.6], [s * 6.4, 5.3, -18], [s * .8, 4.9, -16.8], belly);
+      G.box(s * 5.7, 1.25, 2.4, 1.7, 1.7, 4, eng); G.box(s * 5.7, 1.4, 4.45, 1.4, 1.4, .15, dark);
+      for (let z = 11; z > -9; z -= 1.5) two([s * 1.93, 3.75, z], [s * 1.93, 3.75, z - .7], [s * 1.86, 4.35, z - .7], [s * 1.86, 4.35, z], win);
+      two([s * .1, 4.1, 17], [s * 1.35, 3.95, 15.2], [s * 1.2, 4.6, 14.8], [s * .1, 4.75, 15.6], win);
+      G.box(s * 2.4, 0, -1.5, .5, 1.1, 1.2, dark); G.box(s * 2.4, .8, -1.5, .3, 1.9, .3, eng); two([s * 1.95, 3.1, 13], [s * 1.95, 3.1, -9], [s * 1.98, 3.35, -9], [s * 1.98, 3.35, 13], t);
+    }
+    G.box(0, 0, 13, .5, .9, .9, dark); G.box(0, .7, 13, .3, 1.8, .3, eng);
+    two([0, 5.2, -11.5], [0, 11, -16.6], [0, 11, -18.8], [0, 5.2, -17.2], t); two([.12, 5.2, -11.5], [.12, 11, -16.6], [.12, 11, -18.8], [.12, 5.2, -17.2], t);
+    return G.build();
+  }
+  setPlanes(A) {
+    const P = this.planePool || (this.planePool = []), L = A ? A.planes : [];
+    while (P.length < Math.min(6, L.length)) {
+      const g = new THREE.Group(); g.rotation.order = 'YXZ'; const body = new THREE.Mesh(this.planeGeo([0x1f6fc4, 0xcf3339, 0x2c9a4b, 0xe5781e, 0x7f4db3][P.length % 5]), this.vert), lamps = new Geo();
+      lamps.box(17.3, 3.8, -5.5, .5, .4, .8, C(0x40ff80)); lamps.box(-17.3, 3.8, -5.5, .5, .4, .8, C(0xff4030)); lamps.box(0, 1.3, 0, .6, .4, .8, C(0xff3020)); lamps.box(0, 11, -18, .4, .4, .4, C(0xffffff));
+      const l = new THREE.Mesh(lamps.build(), this.glowMat || (this.glowMat = new THREE.MeshBasicMaterial({ vertexColors: true }))); g.add(body, l); this.scene.add(g);
+      const m = this.planeShade || (this.planeShade = new THREE.MeshBasicMaterial({ color: 0x1a2a3c, transparent: true, opacity: .26, depthFunc: THREE.LessDepth })), sh = new THREE.Mesh(body.geometry, m); sh.scale.y = .002; sh.rotation.order = 'YXZ'; sh.renderOrder = 6; this.scene.add(sh);
+      P.push({ g, l, sh });
+    }
+    P.forEach((q, i) => {
+      const p = L[i]; q.g.visible = !!p; q.sh.visible = !!p && this.shadows && p.y < 260; if (!p) return;
+      const a = Math.atan2(p.dx, p.dz), gy = p.y > 0 ? A.y + .15 : A.y + .15; q.g.position.set(p.x, p.y + A.y + .1, p.z); q.g.rotation.set(-p.pitch, a, p.bank); q.l.visible = this.time5 % 1 < .5 || this.night.value > .5;
+      const x = p.x + .55 * p.y, z = p.z - .5 * p.y, h = Math.max(gy, heightAt(x, z) + .4, -1.6); q.sh.position.set(x, h, z); q.sh.rotation.y = a;
+      if (h > 6 && p.y > 0) q.sh.visible = false; // 山の斜面には、うまく落とせない
+    });
+    if (this.portGlow) this.portGlow.visible = this.night.value > .35;
+  }
+  /** 乗り物に乗った時の、目の場所と向き。kind ごとに変わる */
+  pose(r) {
+    const t = r.car, o = r.o || (r.o = {});
+    if (t.kind === 'train') { this.transit.carAt(t.t, 0, o); t.x = o.x; t.z = o.z; t.y = o.y; t.dx = o.dx; t.dz = o.dz; t.v = t.t.v; return { eye: CAR_L / 2 + .3, up: 2.3, back: 34, high: 13, side: 1.6, y: o.y, tail: 0, look: 40 }; }
+    if (t.kind === 'plane') return { eye: 17.6, up: 5.2, back: 58, high: 15, side: 2.6, y: t.y + (this.port ? this.port.y : 0), tail: 0, look: 60 };
+    if (t.look) return { eye: .25, up: 1.5, back: 3.4, high: 2.3, side: .1, y: Y.walk, tail: 0, look: 6 };
+    return { eye: .3, up: t.len > 6 ? 2.5 : 1.55, back: 12, high: 5.2, side: t.len > 6 ? 1.3 : 1, y: 0, tail: t.len / 2, look: 30 };
+  }
+
   setLights(traffic) {
+    this.time5 = traffic.time * 1.2;
     const B = this.b.lamp; B.begin();
     for (const p of traffic.special) { const on = Math.floor(traffic.time * 5) % 2, f = p.kind === 'fire'; for (const sd of [-1, 1]) B.add(p.x - p.dx * 2 + p.dz * sd * .5, f ? 3.1 : 1.65, p.z - p.dz * 2 - p.dx * sd * .5, .6, .35, .4, p.dx, p.dz, sd > 0 === !!on ? 1 : .35, .03, .02); }
     for (const l of this.lights) {
@@ -798,7 +891,7 @@ export class View {
     const c = this._c || (this._c = new Map());
     const col = h => { let v = c.get(h); if (!v) c.set(h, v = C(h)); return v; };
     for (const k of tr.cars) {
-      if (k.id === hideId) continue;
+      if (k === hideId) continue;
       if (k.kind === 'bus') { const q = col(COLORS[k.line.c][1]), x = k.x - k.dx * 4.5, z = k.z - k.dz * 4.5; bus.add(x, Y.road, z, 2.3, 3, 9, k.dx, k.dz, .92, .92, .88); band.add(x, 1.05, z, 2.36, .42, 8.9, k.dx, k.dz, q.r, q.g, q.b); continue; }
       const q = col(k.color), t = k.kind === 'truck' || k.kind === 'dust', B = t ? truck : car, L = k.len;
       // s は車の前の端なので、真ん中は半分うしろ
@@ -807,7 +900,7 @@ export class View {
     for (const p of tr.special) { const f = p.kind === 'fire', L = f ? 7.6 : 4.6; (f ? truck : car).add(p.x - p.dx * L / 2, Y.road, p.z - p.dz * L / 2, f ? 2.3 : 1.8, f ? 3 : 1.55, L, p.dx, p.dz, ...(f ? [.78, .03, .03] : [.95, .95, .95])); if (!f) band.add(p.x - p.dx * L / 2, .35, p.z - p.dz * L / 2, 1.86, .5, L * .98, p.dx, p.dz, .03, .03, .04); }
     const o = this._o || (this._o = {});
     if (X) for (const l of X.rails) { const q = col(COLORS[l.c][1]); for (const t of l.trains) for (let j = 0; j < l.cars; j++) { X.carAt(t, j, o); if (heightAt(o.x, o.z) > o.y + 6) continue; train.add(o.x, o.y + .15, o.z, 2.75, 3.3, CAR_L - .35, o.dx, o.dz, .8, .83, .85); band.add(o.x, o.y + 1.2, o.z, 2.81, .42, CAR_L - .8, o.dx, o.dz, q.r, q.g, q.b); } }
-    const near = this.cam.dist < 700 || this.ride;
+    const near = this.ride ? !(this.ride.car.y > 60) : this.cam.dist < 700;
     // 駅やバス停で待っている人。こんでいる路線ほど多い
     if (near && X) for (const l of X.lines) { const T = l.kind === 'rail', n = Math.min(T ? 26 : 6, Math.ceil(l.load * (T ? 14 : 4))); if (n) for (const s of l.stops) if (!s.out && Math.hypot(s.x - this.cam.x, s.z - this.cam.z) < 500) for (let i = 0; i < n; i++) {
       const r = rnd(s.x + i * 7.7), sd = i % 2 ? 1 : -1, c = col([0x3f6fb0, 0x4a4f57, 0xc94f4f, 0xf0ede4, 0x7fa36b][i % 5]); let p, w, y;
@@ -818,6 +911,7 @@ export class View {
     const F = this.folk, all = [F.body, F.head, F.face, ...F.hair], close = near && (this.cam.dist < 130 || this.ride), P = this.camera.position;
     for (const b of all) b.begin();
     if (close) for (const w of tr.walkers) {
+      if (w === hideId) continue;
       const L = w.look, y = Y.walk + Math.abs(Math.sin(w.t * 6)) * 0.05, q = col(w.color), far = Math.hypot(w.x - P.x, w.z - P.z) > 190;
       if (far) { man.add(w.x, y, w.z, 1, 1, 1, w.dx, w.dz, q.r, q.g, q.b); continue; }
       const s = col(L.skin), h = col(L.style === 3 ? L.hat : L.hair);
@@ -852,12 +946,17 @@ export class View {
     for (const f of ['x', 'z', 'dist', 'yaw', 'tilt']) c[f] += (w[f] - c[f]) * k;
     const cam = this.camera, r = this.ride;
     if (r) {
-      const t = r.car, kk = 1 - Math.exp(-dt * 7);
-      r.dx += (t.dx - r.dx) * kk; r.dz += (t.dz - r.dz) * kk;
+      const t = r.car, E = this.pose(r), kk = 1 - Math.exp(-dt * (t.look ? 4 : 7));
+      if (r.dx * t.dx + r.dz * t.dz < -.8) { r.dx = t.dx; r.dz = t.dz; } // 電車のおりかえし
+      r.dx += (t.dx - r.dx) * kk; r.dz += (t.dz - r.dz) * kk; r.pitch = (r.pitch || 0) + ((t.pitch || 0) - (r.pitch || 0)) * kk;
       const l = Math.hypot(r.dx, r.dz) || 1, a = Math.atan2(r.dz / l, r.dx / l) + r.look, fx = Math.cos(a), fz = Math.sin(a);
-      const cx = t.x - t.dx * t.len / 2, cz = t.z - t.dz * t.len / 2;
-      if (r.inside) { cam.position.set(cx + t.dx * 0.3, (t.len > 6 ? 2.5 : 1.55), cz + t.dz * 0.3); cam.lookAt(cx + fx * 30, 1.6 + r.up * 20, cz + fz * 30); }
-      else { cam.position.set(cx - fx * 12, 5.2 + r.up * 8, cz - fz * 12); cam.lookAt(cx + fx * 8, 1.6, cz + fz * 8); }
+      const cx = t.x - t.dx * E.tail, cz = t.z - t.dz * E.tail, y = E.y, tan = Math.tan(r.pitch);
+      if (r.inside === 2) { // 窓の席。飛行機は、街が見える側にすわる
+        const sd = t.kind === 'plane' && this.port && this.port.turn > 0 ? -1 : 1, w = a - sd * (Math.PI / 2 - .25), fw = E.eye * (t.kind === 'plane' ? .6 : .25), gx = Math.cos(w), gz = Math.sin(w); cam.position.set(cx + t.dz * E.side * sd + t.dx * fw, y + E.up - (t.kind === 'plane' ? .9 : 0), cz - t.dx * E.side * sd + t.dz * fw);
+        cam.lookAt(cam.position.x + gx * 30, cam.position.y + (t.kind === 'plane' ? -7 * Math.min(1, t.y / 60) : 0) + r.up * 20, cam.position.z + gz * 30);
+      } else if (r.inside) { cam.position.set(cx + t.dx * E.eye, y + E.up + tan * E.eye, cz + t.dz * E.eye); cam.lookAt(cam.position.x + fx * 30, cam.position.y + r.up * 20 + tan * 30 - (t.kind === 'plane' ? 5 * Math.min(1, t.y / 60) : 0), cam.position.z + fz * 30); }
+      else { cam.position.set(cx - fx * E.back, y + E.high + r.up * E.back * .7, cz - fz * E.back); if (t.kind === 'plane') cam.position.y = Math.max(cam.position.y, 4); cam.lookAt(cx + fx * 8, y + (t.kind === 'plane' ? 4 : 1.6), cz + fz * 8); }
+      r.dark = t.kind === 'train' && heightAt(t.x, t.z) > y + 6;
       cam.near = 0.4;
     } else {
       const pitch = Math.max(0.2, Math.min(1.5, lerp(lerp(0.3, 0.62, smooth(12, 60, c.dist)), 1.05, smooth(100, 1300, c.dist)) + c.tilt)), up = 1.35 * (1 - smooth(14, 60, c.dist));
@@ -866,7 +965,8 @@ export class View {
       cam.near = Math.max(0.6, c.dist * 0.06);
       const g = heightAt(cam.position.x, cam.position.z) + Math.min(8, c.dist * 0.16); if (cam.position.y < g) cam.position.y = g;
     }
-    this.scene.fog.near = r ? 500 : 1300 + c.dist * 0.6; this.scene.fog.far = r ? 2300 : 3300 + c.dist;
+    const high = r && r.car.y > 0 ? Math.min(1, r.car.y / 150) : 0;
+    this.scene.fog.near = r ? 500 + high * 900 : 1300 + c.dist * 0.6; this.scene.fog.far = r ? 2300 + high * 2200 : 3300 + c.dist;
     this.fuji.visible = r ? true : pitchSees(cam);
     cam.updateProjectionMatrix(); cam.updateMatrixWorld();
   }

@@ -42,7 +42,7 @@ W.start = (slot, data, name) => {
   if (data) store.unpack(W, data); else { W.city.name = name; Object.assign(W.view.want, { x: -640, z: 10, dist: 480, yaw: 0, tilt: 0 }); }
   W.traffic.reset();
   W.speed = 1; W.playing = true;
-  seen.road = seen.lot = seen.nature = seen.land = seen.transit = -1; month = -1;
+  seen.road = seen.lot = seen.nature = seen.land = seen.transit = seen.port = -1; month = -1;
   ui.begin();
   store.save(W, slot);
 };
@@ -52,12 +52,12 @@ W.mark = () => { W.past.push(JSON.stringify(store.pack(W))); if (W.past.length >
 W.undo = () => {
   const d = W.past.pop(); if (!d) return false;
   const cam = { ...W.view.want }, air = W.city.air.slice(); store.unpack(W, JSON.parse(d)); W.city.air = air; Object.assign(W.view.want, cam); Object.assign(W.view.cam, cam);
-  W.traffic.reset(); seen.road = seen.lot = seen.nature = seen.land = seen.transit = -1;
+  W.traffic.reset(); seen.road = seen.lot = seen.nature = seen.land = seen.transit = seen.port = -1;
   return true;
 };
 W.saveNow = () => (W.playing ? store.save(W, W.slot) : false);
 /** 道や土地を変えたあとに必ず呼ぶ */
-W.roadsChanged = () => { const lost = W.lots.sync(); W.traffic.roadsChanged(); W.transit.roadsChanged(); W.city.scan(); return lost; };
+W.roadsChanged = () => { if (W.roads.airport) W.roads.airport.link(); const lost = W.lots.sync(); W.traffic.roadsChanged(); W.transit.roadsChanged(); W.city.scan(); return lost; };
 
 const seen = { road: -1, lot: -1, nature: -1, land: -1, built: 0, transit: -1, ground: ground.version };
 let month = -1, last = performance.now(), slowT = 0, alive = 0, lotT = 0, natureT = 0, heatT = 0, saveT = 0;
@@ -108,6 +108,7 @@ W.step = (dt, now = performance.now()) => {
   if (slowT > 0.25) { slowT = 0; tr.tuneCars(); if (go) tr.tuneBuses(0.25 * W.speed); tr.tuneWalkers(city.pop, city.hour); ui.refresh(); }
   if (seen.ground !== ground.version) { seen.ground = ground.version; view.updateTerrain(); seen.nature = seen.land = -1; natureT = 0; }
   if (seen.road !== roads.version) { seen.road = roads.version; view.setRoads(roads); seen.nature = -1; }
+  { const p = roads.airport ? roads.airport.version : 0; if (seen.port !== p) { seen.port = p; view.setAirport(roads.airport); seen.nature = -1; } }
   if (seen.transit !== W.transit.version) { seen.transit = W.transit.version; view.setRails(W.transit, roads); seen.nature = -1; }
   if (seen.lot !== lots.version && now - lotT > 90) {
     seen.lot = lots.version; lotT = now; view.setLots(lots);
@@ -125,7 +126,8 @@ W.step = (dt, now = performance.now()) => {
   if (!W.playing) view.want.yaw += dt * 0.03;
   ui.frame(dt);
   view.move(dt);
-  view.setMovers(tr, view.ride && view.ride.inside ? view.ride.car.id : 0);
+  view.setMovers(tr, view.ride && view.ride.inside ? view.ride.car : null);
+  view.setPlanes(roads.airport);
   view.setLights(tr);
   view.setAlive(alive);
 };

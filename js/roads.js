@@ -154,6 +154,7 @@ export class Roads {
       const p = pointAt(poly, Math.min(s, poly.len));
       if (!inMap(p.x, p.z)) return fail('ここは街の外だよ');
       if (this.land && !this.land.owned(p.x, p.z)) return fail('まだ買っていない土地だよ');
+      if (this.airport && this.airport.inside(p.x, p.z, 8)) return fail('ここは空港だよ');
       if (isMountain(p.x, p.z)) return fail('山だよ。「山」の道具で平らにすると作れるよ');
       if (isWater(p.x, p.z)) water += 5;
     }

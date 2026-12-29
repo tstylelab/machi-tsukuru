@@ -20,6 +20,7 @@ export const FAC = {
   koban: { name: '交番', kind: '安全', cost: 0.4e8, keep: 8e5, safe: 1, r: 270 },
   police: { name: '警察署', kind: '安全', cost: 3e8, keep: 6e6, safe: 1, r: 680, need: 3000 },
   park: { name: '公園', kind: 'くらし', cost: 0.25e8, keep: 2e5, happy: 8, r: 130 },
+  port: { name: '空港', kind: '空港', cost: 45e8, keep: 2.2e7, need: 10000, port: true },
   shrine: { name: '神社', kind: 'くらし', cost: 0.6e8, keep: 1e5, happy: 6, r: 220 },
 };
 
@@ -136,6 +137,7 @@ export class Lots {
       }
       if (keep && nearFresh(l) && !this.clearOfRoads(l, SETBACK - 1.2)) keep = false;
       if (keep && rails && this.underRail(l)) keep = false;
+      if (keep && R.airport && R.airport.inside(l.x, l.z, 9)) keep = false;
       if (!keep) { if (l.b) lost++; this._drop(l); }
     }
     this.list = this.list.filter(l => l.alive);
@@ -161,6 +163,7 @@ export class Lots {
   _fits(l) {
     for (const o of this.near(l.x, l.z, 28)) if (overlap(l, o)) return false;
     for (const c of [l, ...corners(l)]) if (!inMap(c.x, c.z) || !isFlat(c.x, c.z) || (this.roads.land && !this.roads.land.owned(c.x, c.z))) return false;
+    if (this.roads.airport && this.roads.airport.inside(l.x, l.z, 11)) return false;
     return this.clearOfRoads(l) && !this.underRail(l);
   }
 

@@ -84,6 +84,7 @@ export class Transit {
       const p = L.pts[i - 2], q = L.pts[i - 1], r = L.pts[i], a = Math.atan2(r.z - q.z, r.x - q.x) - Math.atan2(q.z - p.z, q.x - p.x);
       if (Math.abs(Math.atan2(Math.sin(a), Math.cos(a))) / dist(q, r) > 0.03) { P.bend = true; P.reason = '線路のカーブが急すぎるよ'; return P; }
     }
+    if (lvl == null && this.roads.airport && L.pts.some(p => this.roads.airport.inside(p.x, p.z, 14))) { P.bend = true; P.reason = '線路は、空港の上を通れないよ'; return P; }
     // ほかの線路とぶつからない高さをさがす
     const hit = k => this.rails.some(o => o.lvl === k && o.poly.pts.some(a => Math.abs(a.x) < 1100 && L.pts.some(b => Math.abs(a.x - b.x) < 13 && dist(a, b) < 13)));
     if (lvl == null) { P.lvl = [0, 1, 2].find(k => !hit(k)); if (P.lvl === undefined) { P.reason = 'ほかの線路が多すぎて、通れないよ'; return P; } } else P.lvl = lvl;
@@ -97,6 +98,7 @@ export class Transit {
   stationCheck(x, z) {
     if (!inMap(x, z)) return 'ここは街の外だよ';
     if (this.roads.land && !this.roads.land.owned(x, z)) return 'まだ買っていない土地だよ';
+    if (this.roads.airport && this.roads.airport.inside(x, z, 20)) return 'ここは空港だよ。空港のすぐ外に、駅を置こう';
     if (!isFlat(x, z)) return '駅は、平らな場所に置いてね';
     return '';
   }

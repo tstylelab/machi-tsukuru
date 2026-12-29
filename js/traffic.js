@@ -189,6 +189,7 @@ export class Traffic {
     for (const p of this.special) { p.t += dt; pointAt(p.poly, p.poly.len * Math.min(1, p.t / p.T), p); }
     if (this.special.some(p => p.t > p.T + 12)) this.special = this.special.filter(p => p.t <= p.T + 12);
     if (this.transit) this.transit.step(dt);
+    if (this.roads.airport) this.roads.airport.step(dt);
   }
 
   hasRoom(nx, len) {

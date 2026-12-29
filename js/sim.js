@@ -98,7 +98,7 @@ export class City {
     this.empty = { 1: [], 2: [], 3: [] };
     this.count = { 1: 0, 2: 0, 3: 0, 4: 0 };
     const fill = this.jobs.fill || 0, P = { need: 0, have: NEIGHBOR }, Q = { need: 0, have: NEIGHBOR }, G = { need: 0, have: NEIGHBOR };
-    this.vacs = 0; this.vacMap.fill(0);
+    this.vacs = 0; this.vacMap.fill(0); this.joyful = 0;
     this.fac = []; this.facKeep = 0;
     for (const l of this.lots.list) {
       if (!l.zone) continue;
@@ -108,7 +108,7 @@ export class City {
       if (b.build < 1) continue;
       const on = this.connected(l);
       if (l.zone === 4) {
-        const F = FAC[l.f]; this.fac.push(l); this.facKeep += F.keep;
+        const F = FAC[l.f]; this.fac.push(l); this.facKeep += F.keep; if (F.happy) this.joyful++;
         if (on && !b.broken) { P.have += F.power || 0; Q.have += F.water || 0; G.have += F.trash || 0; }
         continue;
       }
@@ -191,6 +191,7 @@ export class City {
     return Math.min(14, v);
   }
 
+  get port() { return this.roads.airport || null; }
   get calm() { return this.month < this.grace2; }
 
   // ---------- ゴミ・火事・どろぼう ----------
@@ -326,7 +327,7 @@ export class City {
     const T = this.trips, B = this.bags;
     let r = Math.random() * this.tripSum, kind = 'truck';
     for (const k of ['go', 'back', 'shop', 'truck']) { if (r < T[k]) { kind = k; break; } r -= T[k]; }
-    const out = () => (this.localOut.length ? this.localOut[Math.floor(Math.random() * this.localOut.length)] : null);
+    const out = () => (this.port && this.port.on && Math.random() < 0.22 ? this.port.spot : this.localOut.length ? this.localOut[Math.floor(Math.random() * this.localOut.length)] : null);
     let from, to, home = null;
     if (kind === 'truck') {
       from = B.factory.pick() || out();
@@ -373,6 +374,7 @@ export class City {
     if (this.hour >= 24) { this.hour = 0; monthEnd = true; }
     this.demand();
     if (this.transit) this.transit.tick();
+    if (this.port) this.port.hour(this);
     this.trouble();
     this.garbage();
     this.reach();
@@ -394,7 +396,7 @@ export class City {
     const spare = (J.total - W) / Math.max(80, W * 0.35);
     this.want = {
       home: clamp(0.12 + spare * 0.7 + (this.sat - 58) / 90 + tax(this.tax.home, 0.05), -1, 1),
-      shop: clamp((this.pop * 0.17 + 6 - J.shop) / (this.pop * 0.05 + 10) + tax(this.tax.shop, 0.07) - (this.pop > 200 && J.fill < 0.8 ? (0.8 - J.fill) * 3 : 0), -1, 1),
+      shop: clamp((this.pop * 0.17 + 6 + (this.port ? this.port.tour : 0) - J.shop) / (this.pop * 0.05 + 10) + tax(this.tax.shop, 0.07) - (this.pop > 200 && J.fill < 0.8 ? (0.8 - J.fill) * 3 : 0), -1, 1),
       factory: clamp((this.pop * 0.25 + 26 - J.factory) / (this.pop * 0.07 + 20) + tax(this.tax.factory, 0.07) - (this.pop > 200 && J.fill < 0.8 ? (0.8 - J.fill) * 3 : 0), -1, 1),
     };
   }
@@ -425,9 +427,10 @@ export class City {
           vac: -Math.min(9, this.vacMap[cell(l.x, l.z)] * 2.2),
           crowd: -clamp((b.crush - 1.25) * 13, 0, 15),
           near: this.transit ? this.transit.access(l) * 6 : 0,
+          plane: this.port && this.port.on ? -this.port.noise(l.x, l.z) : 0,
         };
         const w = b.why;
-        const goal = on ? clamp(74 + w.tax + w.jam + w.job + w.shop + w.noise + w.power + w.water + w.air + w.joy + w.trash + w.crime + w.vac + w.crowd + w.near, 0, 100) : 5;
+        const goal = on ? clamp(74 + w.tax + w.jam + w.job + w.shop + w.noise + w.power + w.water + w.air + w.joy + w.trash + w.crime + w.vac + w.crowd + w.near + w.plane, 0, 100) : 5;
         b.sat += (goal - b.sat) * 0.12;
         if (b.vac) { // 空き家：住みやすくなると、また人が入る
           b.occ = 0; b.empty++;
@@ -500,6 +503,7 @@ export class City {
     const need = [250, 2000, 9000][b.lv], good = [52, 58, 62][b.lv];
     if (this.pop < need) return `人口が${need.toLocaleString()}人になると、大きくなれます`;
     if (b.sat < good) return '満足度が上がると、大きくなれます';
+    if (this.port && this.port.roof(l.x, l.z) < [0, 14, 26, 62][b.lv + 1]) return '飛行機の通り道なので、高い建物は建てられません';
     if (b.age < 20) return '建ったばかりです';
     if (b.lv >= 1 && !this.roads.nearBig(l.x, l.z, 52) && !(this.transit && this.transit.access(l) && l.station)) return '「大通り」か駅の近くだと、もっと大きくなれます';
     return true;
@@ -524,13 +528,16 @@ export class City {
       clean: this.clean ? -J.factory * 9000 : 0,
       fare: this.transit ? this.transit.income() : 0,
       transit: this.transit ? -this.transit.keep() : 0,
+      port: this.port ? this.port.income() : 0,
+      portKeep: this.port ? -this.port.keep() : 0,
     };
-    r.total = r.home + r.shop + r.factory + r.road + r.service + r.fac + r.clean + r.fare + r.transit;
+    r.total = r.home + r.shop + r.factory + r.road + r.service + r.fac + r.clean + r.fare + r.transit + r.port + r.portKeep;
     return r;
   }
 
   settle() {
     if (this.transit) this.transit.settle();
+    if (this.port) this.port.settle();
     const r = this.budget();
     this.money += r.total;
     this.last = r;
@@ -566,6 +573,8 @@ export class City {
       const l = this.transit.lines.slice().sort((a, b) => b.load - a.load)[0];
       if (l && l.load > 1.35) this.say(`${l.name}がぎゅうぎゅうで、つぶれそう！`, l.stops[l.stops.length - 1], 'bad', 60, 'crowd');
     }
+    if (this.hour === 14 && this.pop >= 10000 && !this.port && this.money > 50 * OKU) this.say('飛行機に乗って旅行したいな。「施設」で空港が作れるよ', null, 'good', 480, 'port');
+    if (this.hour === 14 && this.port && !this.port.on) this.say('空港の入口に、道をつなげてね', this.port, 'bad', 48, 'portroad');
     if (this.hour === 10) {
       const v = this.trash.need / this.trash.have;
       if (this.calm) { if (v > 1 || (this.pop > FIRE_POP && !this.fac.some(l => l.f === 'engine'))) this.say('もうすぐゴミ集めと消防が必要になるよ。「施設」で用意しよう', null, 'bad', 40, 'grace2'); }
