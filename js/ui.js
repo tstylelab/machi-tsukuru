@@ -19,6 +19,11 @@ import * as store from './save.js';
 const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const ZONES = { home: 1, shop: 2, factory: 3 };
+/** 音のファイル（sounds/）。v=大きさ gap=次に鳴らせるまでの秒 song=曲 low=曲の間は鳴らさない。元はお父さんの「タアンツ・クエスト」の音 */
+const SOUND = {
+  build: { f: ['build'], v: 0.3, gap: 0.25 }, move: { f: ['move'], v: 0.4, gap: 0.3 }, buy: { f: ['buy'], v: 0.5, gap: 0.3 }, line: { f: ['line'], v: 0.4, gap: 0.5 },
+  wish: { f: ['wish1', 'wish2', 'wish3'], v: 0.35, gap: 1, song: true, low: true }, goal: { f: ['goal'], v: 0.42, gap: 1, song: true }, bad: { f: ['bad'], v: 0.25, gap: 25, low: true },
+};
 
 /** お金を「3億5,200万円」の形にする */
 export function yen(v) {
@@ -49,15 +54,36 @@ export class UI {
   }
 
   keep() { const { sound, always } = this.W; try { localStorage.setItem('machi-set', JSON.stringify({ sound, always })); } catch { /* 保存できなくても遊べる */ } }
-  /** 小さな効果音（その場で作るので、音のファイルはいらない） */
+  /** 音を出す道具。はじめて画面にさわった時に用意して、音のファイルを読んでおく */
+  sound() {
+    const A = this.audio || (this.audio = new AudioContext()); if (A.state === 'suspended') A.resume();
+    if (!this.snd) {
+      this.snd = {}; const names = Object.values(SOUND).flatMap(s => s.f);
+      (async () => { for (const n of names) try { this.snd[n] = await A.decodeAudioData(await (await fetch(`sounds/${n}.mp3`)).arrayBuffer()); } catch (e) { console.warn('音が読めませんでした', n, e); } })();
+    }
+    return A;
+  }
+  /** 効果音。SOUND にある物は音のファイル、ほかの短い音はその場で作る */
   beep(kind) {
     if (!this.W.sound) return;
     try {
-      const A = this.audio || (this.audio = new AudioContext()); if (A.state === 'suspended') A.resume();
-      ({ build: [330, 440], buy: [523, 659, 784], no: [196, 165], good: [523, 659, 784, 1047], bad: [392, 330], tap: [600], snap: [1568, 1047] }[kind] || []).forEach((f, i) => {
-        const o = A.createOscillator(), g = A.createGain(), t = A.currentTime + i * 0.09; o.type = 'triangle'; o.frequency.value = f;
-        g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(0.09, t + 0.012); g.gain.exponentialRampToValueAtTime(0.001, t + 0.17);
-        o.connect(g).connect(A.destination); o.start(t); o.stop(t + 0.2);
+      const A = this.sound(), S = SOUND[kind], t = A.currentTime, h = this.heard || (this.heard = {});
+      if (S) {
+        if (t < (h[kind] ?? -99) + S.gap || (S.low && t < (this.song || 0))) return; // 続けて鳴りすぎない・お祝いの曲のじゃまをしない
+        const list = S.f.filter(n => this.snd[n] && (S.f.length === 1 || n !== this.lastSong)), n = list[Math.floor(Math.random() * list.length)];
+        if (n) {
+          h[kind] = t; const s = A.createBufferSource(), g = A.createGain(); s.buffer = this.snd[n]; g.gain.value = S.v;
+          if (S.song) { // 曲は1つずつ。前の曲は、すぐ小さくして止める
+            const o = this.playing; if (o) { o.g.gain.setTargetAtTime(0, t, 0.05); o.s.stop(t + 0.3); }
+            this.playing = { s, g }; this.song = t + s.buffer.duration; this.lastSong = n; s.onended = () => { if (this.playing && this.playing.s === s) this.playing = null; };
+          } else s.playbackRate.value = 0.96 + Math.random() * 0.08; // 毎回少しだけ高さを変えて、あきないように
+          s.connect(g).connect(A.destination); s.start(t); return;
+        }
+      }
+      ({ build: [330, 440], move: [330, 440], buy: [523, 659, 784], line: [523, 659, 784, 1047], wish: [523, 659, 784, 1047], goal: [523, 659, 784, 1047], no: [233, 185], bad: [392, 330], tap: [520], snap: [1175, 784] }[kind] || []).forEach((f, i) => {
+        const o = A.createOscillator(), g = A.createGain(), at = t + i * 0.08; o.type = 'sine'; o.frequency.setValueAtTime(f * 1.12, at); o.frequency.exponentialRampToValueAtTime(f, at + 0.04);
+        g.gain.setValueAtTime(0, at); g.gain.linearRampToValueAtTime(kind === 'tap' ? 0.08 : 0.12, at + 0.006); g.gain.exponentialRampToValueAtTime(0.001, at + (kind === 'tap' ? 0.09 : 0.15));
+        o.connect(g).connect(A.destination); o.start(at); o.stop(at + 0.18);
       });
     } catch { /* 音が出せない端末でも遊べる */ }
   }
@@ -115,6 +141,7 @@ export class UI {
   // ---------- ボタン ----------
   bind() {
     const cv = $('view');
+    addEventListener('pointerup', () => { if (this.W.sound) try { this.sound(); } catch { /* 音が出せない端末でも遊べる */ } }, { once: true });
     cv.addEventListener('pointerdown', e => this.down(e)); cv.addEventListener('pointermove', e => this.moveP(e));
     for (const k of ['pointerup', 'pointercancel']) cv.addEventListener(k, e => this.up(e, k === 'pointercancel'));
     cv.addEventListener('wheel', e => { e.preventDefault(); if (this.W.view.ride) return; this.zoomAt(Math.exp(e.deltaY * 0.0012), e.clientX, e.clientY); }, { passive: false });
@@ -460,7 +487,7 @@ export class UI {
     const W = this.W, C = W.city, A = this.portDraft; if (!A || !A.P.ok) return;
     if (A.P.cost > C.money) return this.no(`お金が足りません（${yen(A.P.cost)}かかります）`);
     const L = this.portLost(A), go = () => {
-      W.mark(); C.money -= A.P.cost; for (const l of L) l.b = null; W.roads.airport = A; A.link(); W.roadsChanged(); this.beep('good'); this.setTool('look');
+      W.mark(); C.money -= A.P.cost; for (const l of L) l.b = null; W.roads.airport = A; A.link(); W.roadsChanged(); this.beep('line'); this.setTool('look');
       Object.assign(W.view.want, { x: A.x, z: A.z, dist: 560 }); this.toast(A.on ? '空港ができました！「行き先をえらぶ」で、空路を決めよう' : '空港ができました！入口に道をつなぐと、飛行機が来るよ', 5000); this.showPort(); this.refresh();
     };
     return L.length ? this.confirm('空港を作りますか？', `空港の場所と、飛行機の通り道にある建物${L.length}けんが、なくなります。ねだんは${yen(A.P.cost)}です。`, '作る', go) : go();
@@ -538,7 +565,7 @@ export class UI {
     const P = this.planTransit(); if (!P || !P.ok) return this.no(P ? P.reason : '駅やバス停を置いてね');
     if (P.cost > C.money) return this.no(`お金が足りません（${yen(P.cost)}かかります）`);
     const lost = P.kind === 'rail' ? W.lots.list.filter(l => l.b && W.lots.underRail(l, [P])).length : 0;
-    const go = () => { W.mark(); C.money -= P.cost; const l = W.transit.add(P); W.roadsChanged(); this.beep('good'); this.setTool('look'); this.toast(`「${l.name}」が開通しました！`, 4000); if (C.pop > 60) C.say(P.kind === 'rail' ? '電車が開通した！さっそく乗りに行こう！' : 'バスが来た！これでお出かけが楽になるね', l.stops.find(s => !s.out), 'good', 24, 'newline'); this.showLine(l); this.refresh(); };
+    const go = () => { W.mark(); C.money -= P.cost; const l = W.transit.add(P); W.roadsChanged(); this.beep('line'); this.setTool('look'); this.toast(`「${l.name}」が開通しました！`, 4000); if (C.pop > 60) C.say(P.kind === 'rail' ? '電車が開通した！さっそく乗りに行こう！' : 'バスが来た！これでお出かけが楽になるね', l.stops.find(s => !s.out), 'good', 24, 'newline'); this.showLine(l); this.refresh(); };
     return lost ? this.confirm('線路を作りますか？', `線路や駅の場所にある建物${lost}けんが、なくなります。ねだんは${yen(P.cost)}です。`, '作る', go) : go();
   }
   /** タップした所の、駅・バス停・電車 */
@@ -605,7 +632,7 @@ export class UI {
     if (m.to.alive === false || m.to.b) { m.to = null; W.lots.version++; this.options(); return this.no('そこには、もう移せないよ。べつの土地をえらんでね'); }
     const f = m.from.f, cost = moveCost(f), to = m.to;
     if (cost > C.money) return this.no(`お金が足りません（${yen(cost)}かかります）`);
-    W.mark(); C.money -= cost; W.lots.move(m.from, to); C.scan(); this.setTool('look'); this.beep('build');
+    W.mark(); C.money -= cost; W.lots.move(m.from, to); C.scan(); this.setTool('look'); this.beep('move');
     this.toast(`${FAC[f].name}の移設が始まりました。${MOVE.hours}時間で終わるよ`); this.showLot(to); this.refresh();
   }
   buyLand(k, g) {
@@ -838,7 +865,7 @@ export class UI {
     if (how === 'new') this.beep('tap');
     if (how === 'gone') this.toast(`「${WISH[w.k].name}」のお願いは、場所がなくなったので終わりました`, 4000);
     if (how === 'done') {
-      const p = person(w), at = w.x === undefined ? null : { x: w.x, z: w.z }, V = this.W.view; this.beep('good');
+      const p = person(w), at = w.x === undefined ? null : { x: w.x, z: w.z }, V = this.W.view; this.beep('wish');
       this.voice(`${p.name}さん「${WISH[w.k].thanks}」`, at, 'good', 16000); this.toast(`お願いをかなえた！お礼に${yen(w.pay)}もらいました`, 5000);
       V.pop(at ? at.x : V.cam.x, at ? at.z : V.cam.z); this.wdone.push({ w, t: performance.now() + 9000 });
     }
@@ -865,7 +892,7 @@ export class UI {
       <dl><dt>お礼</dt><dd class="good">${yen(w.pay)}</dd></dl><p><b>${esc(wishText(w, 'goal'))}</b><br>${esc(w.say)}</p><p>ヒント：${K.hint}</p>
       <div class="row">${w.yes ? '' : '<button class="btn main" id="wY">引きうける</button>'}${w.x === undefined ? '' : '<button class="btn" id="wS">場所を見る</button>'}<button class="btn" id="wN">やめておく</button></div>`);
     portrait($('face'), p.look, w.yes ? 1 : 2);
-    if ($('wY')) $('wY').onclick = () => { X.accept(w); this.beep('good'); this.toast('引きうけた！ゆっくりでいいよ。時間切れはないからね', 3500); this.showWish(w); this.wishBox(); };
+    if ($('wY')) $('wY').onclick = () => { X.accept(w); this.beep('buy'); this.toast('引きうけた！ゆっくりでいいよ。時間切れはないからね', 3500); this.showWish(w); this.wishBox(); };
     if ($('wS')) $('wS').onclick = () => Object.assign(this.W.view.want, { x: w.x, z: w.z, dist: 230 });
     $('wN').onclick = () => { X.drop(w); this.beep('tap'); this.closeCard(); this.toast('わかった。また今度ね'); this.wishBox(); };
   }
@@ -890,7 +917,7 @@ export class UI {
     V.startFest(p.x, p.z, dx, dz, GOALS.indexOf(g), P); this.shot = -9;
   }
   party(g) {
-    this.lastGoal = g; this.fest(g); this.beep('good'); this.W.due('g' + GOALS.indexOf(g), `「${g.rank}」になった日`);
+    this.lastGoal = g; this.fest(g); this.beep('goal'); this.W.due('g' + GOALS.indexOf(g), `「${g.rank}」になった日`);
     const prev = GOALS[GOALS.indexOf(g) - 1], N = [...Object.values(FAC), ROAD[HIGH]].filter(f => f.need > prev.pop && f.need <= g.pop).map(f => f.name), box = $('fest');
     box.innerHTML = `<h2>「${g.rank}」になりました！</h2><p>人口${g.pop.toLocaleString()}人。お祝い金${yen(g.gift)}がとどきました</p>${N.length ? `<p>新しく作れる：${N.join('・')}</p>` : ''}<div class="row"><button class="main" id="fV">お祝いを見に行く</button><button id="fN">閉じる</button></div>`;
     box.hidden = false; clearTimeout(this._f); this._f = setTimeout(() => { box.hidden = true; }, 20000);
@@ -906,7 +933,7 @@ export class UI {
   boom() {
     if (!this.W.sound) return;
     try {
-      const A = this.audio || (this.audio = new AudioContext()); if (A.state === 'suspended') A.resume();
+      const A = this.sound();
       if (!this.noise) { const b = this.noise = A.createBuffer(1, A.sampleRate * 0.8, A.sampleRate), d = b.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = (Math.random() * 2 - 1) * Math.exp(-i / A.sampleRate * 7); }
       const s = A.createBufferSource(), f = A.createBiquadFilter(), g = A.createGain(); s.buffer = this.noise; f.type = 'lowpass'; f.frequency.value = 260 + Math.random() * 160; g.gain.value = 0.32; s.connect(f).connect(g).connect(A.destination); s.start();
     } catch { /* 音が出せない端末でも見られる */ }
