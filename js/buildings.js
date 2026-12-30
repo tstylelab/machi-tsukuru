@@ -159,6 +159,12 @@ export class Lots {
   /** この道を作ると、なくなる建物 */
   hitBy(P) { const Q = P.poly.pts; return this.list.filter(l => l.b && Q.some((q, i) => i && Math.abs(q.x - l.x) < 45 && Math.abs(q.z - l.z) < 45 && gap(l, Q[i - 1], q) < 8.7)); }
 
+  /** この道を新しく引くと、じゃまになる建物の数（今ある道の上を通る所は数えない） */
+  blockers(P) {
+    const Q = P.pieces.filter(k => k.pts).map(k => k.pts); if (!Q.length) return 0;
+    return this.list.filter(l => l.b && Q.some(q => q.some((p, i) => i && Math.min(p.x, q[i - 1].x) < l.x + 30 && Math.max(p.x, q[i - 1].x) > l.x - 30 && Math.min(p.z, q[i - 1].z) < l.z + 30 && Math.max(p.z, q[i - 1].z) > l.z - 30 && gap(l, q[i - 1], p) < SETBACK - 1.1))).length;
+  }
+
   _fill(e) {
     if (e.fixed || e.type === HIGH) return;
     const D = LOT_D / 2 + SETBACK, p = {};

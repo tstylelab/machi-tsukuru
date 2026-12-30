@@ -7,7 +7,10 @@ export const ROAD = [
   { name: 'ふつうの道', hw: 5, cw: 3.1, lanes: [1.55], v: 11, cap: 300, cost: 250000, keep: 2500 },
   { name: '大通り', hw: 9, cw: 6.9, lanes: [1.9, 5.2], v: 16, cap: 1150, cost: 700000, keep: 6000 },
   { name: '高速道路', hw: 8.2, cw: 7.5, lanes: [2.1, 5.4], v: 27, cap: 2600, cost: 1300000, keep: 9000, need: 3000 },
+  // 大通りと同じ幅（hw）のまま、歩道と車線を細くして片側3車線にした道。幅を変えないので、まわりの建物はなくならない
+  { name: '6車線の大通り', hw: 9, cw: 7.75, lanes: [1.55, 4, 6.45], v: 18, cap: 1800, cost: 1100000, keep: 8500, walk: 0.65 },
 ];
+export const BIG = 3;                         // 6車線の大通りの番号
 export const HIGH = 2;                        // 高速道路の番号。柱の上を通り、ふつうの道とは「坂」でつながる
 export const HIGH_Y = 8.4, HIGH_UP = 6.8;     // 高速道路の高さ。ほかの高速道路や線路と交わる時は、もう1段上（電車の線路と同じ高さのきまり）
 const FLAT = 14, RISE = 8.5, UNDER = 5.6;    // 坂の前の平らな所 / 1m登るのに必要な長さ / 下を車が通れる高さ
@@ -93,7 +96,7 @@ export class Roads {
       x0: Math.min(...poly.pts.map(p => p.x)), x1: Math.max(...poly.pts.map(p => p.x)),
       z0: Math.min(...poly.pts.map(p => p.z)), z1: Math.max(...poly.pts.map(p => p.z)),
       trimA: 0, trimB: 0, water: 0, lvl,
-      q: [[[], []], [[], []]], pend: [[0, 0], [0, 0]],
+      q: [[[], [], []], [[], [], []]], pend: [[0, 0, 0], [0, 0, 0]],
     };
     if (!high) for (let s = 2.5; s < e.len; s += 5) { const p = pointAt(e, s); if (isWater(p.x, p.z)) e.water += 5; }
     this.edges.push(e);
@@ -253,7 +256,7 @@ export class Roads {
 
   /** 大通りが近くにあるか */
   nearBig(x, z, r) {
-    for (const e of this.liveEdges()) if (e.type === 1 && x > e.x0 - r && x < e.x1 + r && z > e.z0 - r && z < e.z1 + r && nearestOn(e, x, z).d < r) return true;
+    for (const e of this.liveEdges()) if ((e.type === 1 || e.type === BIG) && x > e.x0 - r && x < e.x1 + r && z > e.z0 - r && z < e.z1 + r && nearestOn(e, x, z).d < r) return true;
     return false;
   }
 
@@ -343,7 +346,7 @@ export class Roads {
     // 区間ごとに調べる（今ある道と重なる区間は、作らずにそのまま使う）
     const R = ROAD[type], ratio = water / poly.len;
     P.pieces = [];
-    let newLen = 0, upLen = 0;
+    let newLen = 0, upLen = 0, upCost = 0;
     for (let i = 0; i + 1 < hits.length; i++) {
       const A = hits[i], B = hits[i + 1];
       if (A.kind === 'node' && B.kind === 'node' && A.id === B.id) { P.pieces.push({ skip: true }); continue; }
@@ -357,7 +360,7 @@ export class Roads {
       const on = this.nearestEdge(mid.x, mid.z, 5);
       if (on && this.nearestEdge(q1.x, q1.z, 5) && this.nearestEdge(q3.x, q3.z, 5)) {
         const up = on.e.type < type && !on.e.fixed;
-        if (up) upLen += pp.len;
+        if (up) { upLen += pp.len; upCost += pp.len * (R.cost - ROAD[on.e.type].cost); }
         P.pieces.push({ over: true, up, mid });
         continue;
       }
@@ -367,11 +370,11 @@ export class Roads {
         if (this.nearestEdge(p.x, p.z, 10)) return fail('ほかの道に近すぎるよ');
       }
       newLen += pp.len;
-      P.pieces.push({ ctrl });
+      P.pieces.push({ ctrl, pts: pp.pts });
     }
     if (newLen < 1 && upLen < 1) return fail('もう道があるよ');
     P.newLen = newLen;
-    P.cost = Math.round((newLen * R.cost + upLen * (R.cost - ROAD[0].cost)) * (1 + ratio * (BRIDGE - 1)));
+    P.cost = Math.round((newLen * R.cost + upCost) * (1 + ratio * (BRIDGE - 1)));
     P.ok = true;
     return P;
   }
@@ -397,7 +400,7 @@ export class Roads {
   }
 
   setType(e, type) { e.type = type; }
-  upgradeCost(e) { return Math.round((ROAD[1].cost - ROAD[0].cost) * (e.len + e.water * (BRIDGE - 1))); }
+  upgradeCost(e, type = 1) { return Math.round((ROAD[type].cost - ROAD[e.type].cost) * (e.len + e.water * (BRIDGE - 1))); }
 
   /** 交差点の大きさ・信号・「外の町とつながっているか」を計算し直す */
   refresh() {

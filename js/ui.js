@@ -1,5 +1,5 @@
 // 操作画面：指やマウスの動き、ボタン、お知らせ、お金の画面
-import { ROAD, HIGH, pointAt } from './roads.js';
+import { ROAD, HIGH, BIG, pointAt } from './roads.js';
 import { KIND, FAC, ZONE_NAME, MOVE, moveCost, running } from './buildings.js';
 import { isWater, ground, setCuts, digCheck, digVolume, blockAt, DIG, HALF } from './terrain.js';
 import { moodOf, portrait, newLook } from './people.js';
@@ -167,13 +167,13 @@ export class UI {
         $('bNo').onclick = () => { this.bend = null; this.cancelOp(); this.options(); }; $('bOk').onclick = () => this.build();
         return;
       }
-      o.innerHTML = `<div class="seg" data-k="type"><button data-v="0">ふつうの道<small>1m ${man(ROAD[0].cost)}</small></button><button data-v="1">大通り<small>1m ${man(ROAD[1].cost)}</small></button><button data-v="2">高速道路${this.W.city.best < ROAD[HIGH].need ? '🔒' : ''}<small>1m ${man(ROAD[HIGH].cost)}</small></button></div>${this.roadType === HIGH ? '<div class="seg" data-k="link"><button data-v="1">坂で道につなぐ</button><button data-v="0">高いまま</button></div>' : ''}
+      o.innerHTML = `<div class="seg" data-k="type"><button data-v="0">ふつうの道<small>1m ${man(ROAD[0].cost)}</small></button><button data-v="1">大通り<small>1m ${man(ROAD[1].cost)}</small></button><button data-v="3">6車線の大通り<small>1m ${man(ROAD[BIG].cost)}</small></button><button data-v="2">高速道路${this.W.city.best < ROAD[HIGH].need ? '🔒' : ''}<small>1m ${man(ROAD[HIGH].cost)}</small></button></div>${this.roadType === HIGH ? '<div class="seg" data-k="link"><button data-v="1">坂で道につなぐ</button><button data-v="0">高いまま</button></div>' : ''}
         <div class="seg" data-k="curve"><button data-v="0">まっすぐ</button><button data-v="1">カーブ</button></div>
         <div class="seg" data-k="snap"><button data-v="1">マス目に合わせる</button><button data-v="0">自由</button></div>`;
       const cur = { link: +this.linkHigh, type: this.roadType, curve: +this.curve, snap: +this.snap };
       for (const s of o.querySelectorAll('.seg')) for (const b of s.children) {
         b.classList.toggle('on', +b.dataset.v === cur[s.dataset.k]);
-        b.onclick = () => { const v = +b.dataset.v; if (s.dataset.k === 'type') { this.roadType = v; if (v === HIGH) this.toast(this.W.city.best < ROAD[HIGH].need ? `高速道路は、人口が${ROAD[HIGH].need.toLocaleString()}人になると作れるよ` : '道から道へ、線を引いてね。東か西のはしまで引くと、となり町につながるよ', 5000); } if (s.dataset.k === 'link') this.linkHigh = !!v; if (s.dataset.k === 'curve') this.curve = !!v; if (s.dataset.k === 'snap') this.snap = !!v; this.options(); };
+        b.onclick = () => { const v = +b.dataset.v; if (s.dataset.k === 'type') { this.roadType = v; if (v === BIG) this.toast('大通りと同じ幅で、車線が多い道だよ。今ある道をなぞると、建物はそのままで6車線になるよ', 5000); if (v === HIGH) this.toast(this.W.city.best < ROAD[HIGH].need ? `高速道路は、人口が${ROAD[HIGH].need.toLocaleString()}人になると作れるよ` : '道から道へ、線を引いてね。東か西のはしまで引くと、となり町につながるよ', 5000); } if (s.dataset.k === 'link') this.linkHigh = !!v; if (s.dataset.k === 'curve') this.curve = !!v; if (s.dataset.k === 'snap') this.snap = !!v; this.options(); };
       }
     } else if (ZONES[t]) o.innerHTML = `<span>道ぞいの土地をなぞって、${ZONE_NAME[ZONES[t]]}の場所を決めよう（無料）</span>`;
     else if (t === 'land') o.innerHTML = '<span>青い土地をタップすると買えるよ。となりから順番に広げよう</span>';
@@ -304,6 +304,8 @@ export class UI {
     const p = this.snapPoint(e.clientX, e.clientY, null); if (!p) return;
     this.op.kind = 'road'; this.op.start = p;
   }
+  /** 6車線の大通りは、建物をこわさない。じゃまな建物がある時は、引けない */
+  vet(P) { if (P.ok && P.type === BIG) { const n = this.W.lots.blockers(P); if (n) { P.ok = false; P.reason = `建物が${n}けんあるよ。よけて引いてね`; } } return P; }
   roadMove(e) {
     const V = this.W.view;
     if (this.bend) {
@@ -314,7 +316,7 @@ export class UI {
     if (!this.op.moved) return;
     const p = this.snapPoint(e.clientX, e.clientY, this.op.start); if (!p) return;
     this.op.end = p;
-    this.plan = this.W.roads.plan(this.op.start.x, this.op.start.z, p.x, p.z, null, this.roadType, this.linkHigh);
+    this.plan = this.vet(this.W.roads.plan(this.op.start.x, this.op.start.z, p.x, p.z, null, this.roadType, this.linkHigh));
     V.showPlan(this.plan); this.tag(e.clientX, e.clientY);
   }
   roadUp() {
@@ -336,7 +338,7 @@ export class UI {
     // 指の場所を道が通るように、曲がりぐあいを決める
     const c = { x: 2 * b.f.x - (b.ax + b.bx) / 2, z: 2 * b.f.z - (b.az + b.bz) / 2 };
     const flat = Math.hypot(b.f.x - (b.ax + b.bx) / 2, b.f.z - (b.az + b.bz) / 2) < 3;
-    this.plan = this.W.roads.plan(b.ax, b.az, b.bx, b.bz, flat ? null : c, this.roadType, this.linkHigh);
+    this.plan = this.vet(this.W.roads.plan(b.ax, b.az, b.bx, b.bz, flat ? null : c, this.roadType, this.linkHigh));
     this.plan.handle = b.f; this.W.view.showPlan(this.plan);
     if (x != null) this.tag(x, y);
   }
@@ -709,14 +711,14 @@ export class UI {
   showRoad(e) {
     this.card = { road: e };
     const W = this.W, v = Math.max(W.roads.load(e, 0), W.roads.load(e, 1)), word = v < 0.4 ? 'すいている' : v < 0.7 ? 'ふつう' : v < 0.95 ? 'こんでいる' : '渋滞';
-    const up = W.roads.upgradeCost(e), high = e.type === HIGH, n = high ? W.roads.exits(e) : 0;
+    const high = e.type === HIGH, ups = e.fixed ? [] : e.type === 0 ? [1, BIG] : e.type === 1 ? [BIG] : [], n = high ? W.roads.exits(e) : 0;
     this.showCard(`<h3>${e.fixed ? (high ? 'となり町の高速道路' : 'となり町への道') : ROAD[e.type].name}</h3><dl><dt>こみぐあい</dt><dd class="${v >= 0.7 ? 'bad' : 'good'}">${word}（${Math.round(v * 100)}%）</dd><dt>車の速さ</dt><dd>時速 約${Math.round(Math.min(W.roads.speed(e, 0), W.roads.speed(e, 1)) * 3.6)}km</dd><dt>長さ</dt><dd>${Math.round(e.len)}m</dd>${high ? `<dt>出入口</dt><dd class="${n > 1 ? 'good' : 'bad'}">${n}か所</dd><dt>先月の通行料（ぜんぶ）</dt><dd>${W.city.tollLast === null ? '来月わかるよ' : yen(W.city.budget().toll)}</dd>` : ''}</dl>${high ? `<p>${n > 1 ? '信号がないので、遠くまで早く行けるよ。出入口をふやすと、もっと使ってもらえるよ' : '出入口が2か所になると、車が走りはじめるよ。はじを、ふつうの道か、となり町につなげてね'}</p>` : ''}
-      ${e.fixed ? '' : `<div class="row">${e.type === 0 ? `<button class="btn main" id="cUp">大通りに広げる（${yen(up)}）</button>` : ''}</div>`}`);
-    const b = $('cUp');
-    if (b) b.onclick = () => {
+      ${ups.length ? `<p>道を変えても、まわりの建物はなくならないよ</p><div class="row">${ups.map(t => `<button class="btn main" data-up="${t}">${t === BIG ? '6車線にする' : '大通りに広げる'}（${yen(W.roads.upgradeCost(e, t))}）</button>`).join('')}</div>` : ''}`);
+    for (const b of $('card').querySelectorAll('[data-up]')) b.onclick = () => {
+      const t = +b.dataset.up, up = W.roads.upgradeCost(e, t);
       if (W.roads.edges[e.id] !== e) return this.closeCard();
       if (W.city.money < up) return this.toast('お金が足りません');
-      W.mark(); this.beep('build'); W.city.money -= up; W.roads.setType(e, 1); W.roads.refresh(); W.traffic.roadsChanged(); this.showRoad(e); this.refresh();
+      W.mark(); this.beep('build'); W.city.money -= up; W.roads.setType(e, t); W.roads.refresh(); W.traffic.roadsChanged(); this.showRoad(e); this.refresh();
     };
   }
   carText(c) {

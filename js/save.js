@@ -1,7 +1,7 @@
 // 街の保存。この端末のブラウザの中だけに保存する（ネットには送らない）
 import { newBuilding, FAC } from './buildings.js';
 import { HIST } from './sim.js';
-import { HIGH } from './roads.js';
+import { HIGH, BIG } from './roads.js';
 import { Land } from './land.js';
 import { ground, setCuts } from './terrain.js';
 import { Airport } from './airport.js';
@@ -38,7 +38,7 @@ export function unpack(W, d) {
   for (const n of d.nodes) R.addNode(num(n[0], -1600, 1600, 0), num(n[1], -1600, 1600, 0), !!n[2], (num(n[3], 0, 3, 0) | 0) - 1);
   for (const e of d.edges) {
     if (!R.nodes[e[0]] || !R.nodes[e[1]] || e[0] === e[1]) continue;
-    const o = R.addEdge(e[0], e[1], num(e[2], -3000, 3000, 0), num(e[3], -3000, 3000, 0), e[4] === HIGH ? HIGH : e[4] ? 1 : 0, { lvl: num(e[9], 0, 2, 0) | 0, straight: !!e[5], fixed: !!e[6], flow: [num(e[7], 0, 1e6, 0), num(e[8], 0, 1e6, 0)] });
+    const o = R.addEdge(e[0], e[1], num(e[2], -3000, 3000, 0), num(e[3], -3000, 3000, 0), e[4] === HIGH || e[4] === BIG ? e[4] : e[4] ? 1 : 0, { lvl: num(e[9], 0, 2, 0) | 0, straight: !!e[5], fixed: !!e[6], flow: [num(e[7], 0, 1e6, 0), num(e[8], 0, 1e6, 0)] });
     o.fresh = false;
   }
   R.refresh();

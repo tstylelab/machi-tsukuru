@@ -1,5 +1,5 @@
 // 街の計算：人口・仕事・お金・住民の気持ち。1時間ごとに進む
-import { ROAD, BRIDGE, HIGH } from './roads.js';
+import { ROAD, BRIDGE, HIGH, BIG } from './roads.js';
 import { KIND, FAC, ZONE_NAME, newBuilding, running } from './buildings.js';
 import { HALF } from './terrain.js';
 import { Wishes } from './wish.js';
@@ -472,7 +472,7 @@ export class City {
           jam: -clamp((b.late - 1.08) * 45, 0, 34),
           job: -this.jobless * 70,
           shop: -shopLack * 18,
-          noise: (e && e.type === 1 && b.lv === 0 ? -5 : 0) - this.hum(l),
+          noise: (e && b.lv === 0 ? (e.type === 1 ? -5 : e.type === BIG ? -8 : 0) : 0) - this.hum(l),
           power: b.dark ? -26 : 0,
           water: b.dry ? -26 : 0,
           air: -clamp((this.airAt(l.x, l.z) - 4) * 1.3, 0, 34),

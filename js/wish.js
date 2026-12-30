@@ -72,7 +72,7 @@ export const WISH = {
     find: C => { if (C.vacs < 6) return null; const l = C.lots.list.find(k => k.b && k.b.vac); return l && { x: l.x, z: l.z, v: Math.floor(C.vacs / 2), b: C.vacs }; }, now: (C, w) => ({ ok: C.vacs <= w.v, p: (w.b - C.vacs) / Math.max(1, w.b - w.v), say: `今は${C.vacs}けん` }),
   },
   jam: {
-    pop: 800, m: 2, hold: 24, name: '渋滞をなくして', text: '毎日この道がこんでいて、時間ばっかりかかるんだ。なんとかならないかな。', goal: 'この道のこみぐあいを、丸1日80%より下にする', hint: '大通りに広げる、別の道を作る、バスや電車を通す…どれがきくかな？', thanks: '道がすいすい！家族とごはんを食べる時間がふえたよ！',
+    pop: 800, m: 2, hold: 24, name: '渋滞をなくして', text: '毎日この道がこんでいて、時間ばっかりかかるんだ。なんとかならないかな。', goal: 'この道のこみぐあいを、丸1日80%より下にする', hint: '大通りや6車線にする、別の道を作る、バスや電車を通す…どれがきくかな？', thanks: '道がすいすい！家族とごはんを食べる時間がふえたよ！',
     find: C => { let b = null, v = 0.95; for (const e of C.roads.liveEdges()) if (!e.fixed && e.len > 30 && top(C, e) > v) { v = top(C, e); b = e; } if (!b) return null; const p = b.pts, i = p.length >> 1, a = p[i - 1] || p[i]; return { x: (p[i].x + a.x) / 2, z: (p[i].z + a.z) / 2 }; },
     now: (C, w) => { const r = C.roads.nearestEdge(w.x, w.z, 14) || C.roads.nearestHigh(w.x, w.z, 14); if (!r) return null; const v = top(C, r.e); return { ok: v < 0.8, p: 0.05, say: `今のこみぐあい ${pc(v)}` }; },
   },

@@ -14,20 +14,22 @@ export class Traffic {
     this.max = 380; this.maxWalk = 120; this.goal = 0;
     this.time = 0; this.nextId = 1; this.arrived = 0;
   }
+  /** 道の車線をからにする（一番多い道で片側3車線） */
+  empty() { for (const e of this.roads.liveEdges()) { e.q = [[[], [], []], [[], [], []]]; e.pend = [[0, 0, 0], [0, 0, 0]]; } }
   reset() {
     this.cars = []; this.walkers = []; this.special = [];
-    for (const e of this.roads.liveEdges()) { e.q = [[[], []], [[], []]]; e.pend = [[0, 0], [0, 0]]; }
+    this.empty();
   }
 
   /** 道が変わったとき：なくなった道を通る車を消す */
   roadsChanged() {
     const alive = c => c.path.slice(c.i).every(st => this.roads.edges[st.e]);
     this.cars = this.cars.filter(c => { c.gone = !alive(c); return !c.gone; });
-    for (const e of this.roads.liveEdges()) { e.q = [[[], []], [[], []]]; e.pend = [[0, 0], [0, 0]]; }
+    this.empty();
     for (const c of this.cars) {
       c.jn = null;
       const st = c.path[c.i], e = this.roads.edges[st.e];
-      if (e.type === 0) c.lane = 0;
+      c.lane = Math.min(c.lane, ROAD[e.type].lanes.length - 1);
       const { L, a } = this.span(e, st.dir);
       c.s = Math.max(a, Math.min(c.s, L));
       e.q[st.dir][c.lane].push(c);
@@ -99,7 +101,7 @@ export class Traffic {
   tuneBuses(dt) {
     if (!this.transit) return;
     const n = new Map(); for (const c of this.cars) if (c.kind === 'bus') { if (!this.transit.lines.includes(c.line) || c.line.off) c.stop = true; else { const v = (n.get(c.line) || 0) + 1; n.set(c.line, v); if (v > c.line.n) c.stop = true; } }
-    if (this.cars.some(c => c.stop)) { for (const e of this.roads.liveEdges()) for (const d of e.q) for (let k = 0; k < 2; k++) if (d[k].some(c => c.stop && !c.jn)) d[k] = d[k].filter(c => !c.stop); this.cars = this.cars.filter(c => { if (c.stop && !c.jn) { c.gone = true; return false; } return true; }); }
+    if (this.cars.some(c => c.stop)) { for (const e of this.roads.liveEdges()) for (const d of e.q) for (let k = 0; k < d.length; k++) if (d[k].some(c => c.stop && !c.jn)) d[k] = d[k].filter(c => !c.stop); this.cars = this.cars.filter(c => { if (c.stop && !c.jn) { c.gone = true; return false; } return true; }); }
     for (const l of this.transit.lines) if (l.kind === 'bus' && !l.off) { l.gapT = (l.gapT || 0) - dt; if ((n.get(l) || 0) < l.n && l.gapT <= 0 && this.addBus(l)) l.gapT = l.cycle / l.n * 0.8; }
   }
   /** 消防車・パトカー・救急車。サイレンを鳴らして、道のまん中を進む */
@@ -114,15 +116,16 @@ export class Traffic {
   /** 右に曲がる前は中央よりの車線、左に曲がる前は歩道よりの車線 */
   pickLane(path, i) {
     const e = this.roads.edges[path[i].e];
-    if (e.type === 0) return 0;
+    const n = ROAD[e.type].lanes.length; if (n === 1) return 0;
     const nx = path[i + 1];
     if (nx) {
       const p = this.place(e, path[i].dir, e.len, 0, {}), q = this.place(this.roads.edges[nx.e], nx.dir, 0, 0, {});
       const turn = p.dx * q.dz - p.dz * q.dx; // ＋なら右に曲がる
       if (turn > 0.5) return 0;
-      if (turn < -0.5) return 1;
+      if (turn < -0.5) return n - 1;
     }
-    return e.q[path[i].dir][0].length <= e.q[path[i].dir][1].length ? 0 : 1;
+    const q = e.q[path[i].dir]; let b = 0; for (let k = 1; k < n; k++) if (q[k].length < q[b].length) b = k; // すいている車線
+    return b;
   }
 
   update(dt) {
@@ -133,7 +136,7 @@ export class Traffic {
   step(dt) {
     this.time += dt;
     const R = this.roads;
-    for (const e of R.liveEdges()) for (const dir of [0, 1]) for (const lane of [0, 1]) {
+    for (const e of R.liveEdges()) for (const dir of [0, 1]) for (let lane = 0; lane < ROAD[e.type].lanes.length; lane++) {
       const q = e.q[dir][lane];
       if (!q.length) continue;
       const vmax = R.speed(e, dir) * 1.15, L = this.span(e, dir).L, off = ROAD[e.type].lanes[lane];
@@ -222,7 +225,7 @@ export class Traffic {
     let real = 0, lane = 0;
     for (const e of this.roads.liveEdges()) for (const d of [0, 1]) {
       real += e.flow[d] / 3600 * e.len / this.roads.speed(e, d);
-      lane += (e.len - e.trimA - e.trimB) * (e.type ? 2 : 1);
+      lane += (e.len - e.trimA - e.trimB) * ROAD[e.type].lanes.length;
     }
     this.goal = Math.round(Math.min(this.max, 8 + real * 6, lane / 30));
   }
@@ -271,7 +274,7 @@ export class Traffic {
   }
   sidewalk(e, w, o) {
     pointAt(e, w.s, o);
-    const off = (ROAD[e.type].hw - 0.95) * w.side;
+    const off = (ROAD[e.type].hw - (ROAD[e.type].walk || 0.95)) * w.side;
     o.x += o.dz * off; o.z += -o.dx * off;
     return o;
   }

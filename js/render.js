@@ -1,7 +1,7 @@
 // 3D表示。同じ形はまとめて1回で描く（InstancedMesh）ので、街が大きくなっても軽い
 import * as THREE from '../lib/three.module.js';
 import { heightGrid, heightAt, fbm, isFlat, isWater, HALF, WATER_Y, natural, blockCenter, DIG } from './terrain.js';
-import { ROAD, HIGH, pointAt } from './roads.js';
+import { ROAD, HIGH, BIG, pointAt } from './roads.js';
 import { LOT_W, LOT_D, FAC, MOVE } from './buildings.js';
 import { TILE, NT } from './land.js';
 import { PC } from './sim.js';
@@ -449,7 +449,7 @@ export class View {
       if (s1 > s0) {
         if (e.type) {
           strip(e, s0, s1, -0.32, -0.14, Y.mark, yellow); strip(e, s0, s1, 0.14, 0.32, Y.mark, yellow);
-          for (let s = s0 + 2; s + 4 < s1; s += 10) for (const o of [-3.5, 3.5]) strip(e, s, s + 4, o - 0.08, o + 0.08, Y.mark, white);
+          for (let s = s0 + 2; s + 4 < s1; s += 10) for (const o of e.type === BIG ? [-5.23, -2.78, 2.78, 5.23] : [-3.5, 3.5]) strip(e, s, s + 4, o - 0.08, o + 0.08, Y.mark, white);
         } else for (let s = s0 + 1; s + 3 < s1; s += 7) strip(e, s, s + 3, -0.08, 0.08, Y.mark, white);
         for (const o of [-R.cw + 0.3, R.cw - 0.3]) strip(e, s0, s1, o - 0.06, o + 0.06, Y.mark, white);
       }
@@ -477,7 +477,7 @@ export class View {
       for (let s = a + 12; s < b - 6; s += e.type ? 34 : 30) {
         const p = at(e, s); if (isWater(p.x, p.z) || Math.abs(p.x) > HALF + 400) continue;
         const o = off(p, R.hw - 0.4);
-        if (e.type) { for (const sd of [-1, 1]) { const u = off(p, sd * (R.hw - 0.4)); this.b.lampPost.add(u.x, 0, u.z, 0.22, 8, 0.22, p.nx, p.nz, .32, .35, .37); const v = off(p, sd * (R.hw - 1.4)); this.b.lampPost.add(v.x, 7.9, v.z, 0.35, 0.14, 2.2, p.nx, p.nz, .32, .35, .37); } } else this.b.pole.add(o.x, 0, o.z, 1, 1, 1, p.nz, -p.nx, 1, 1, 1);
+        if (e.type) { for (const sd of [-1, 1]) { const u = off(p, sd * (R.hw - (R.walk ? 0.2 : 0.4))); this.b.lampPost.add(u.x, 0, u.z, 0.22, 8, 0.22, p.nx, p.nz, .32, .35, .37); const v = off(p, sd * (R.hw - 1.4)); this.b.lampPost.add(v.x, 7.9, v.z, 0.35, 0.14, 2.2, p.nx, p.nz, .32, .35, .37); } } else this.b.pole.add(o.x, 0, o.z, 1, 1, 1, p.nz, -p.nx, 1, 1, 1);
       }
     }
     // 交差点と曲がり角
@@ -548,10 +548,10 @@ export class View {
     // 柱。下の道や線路のじゃまになる所には立てない。大通りの上では、まん中に細い柱を立てる
     for (let s = a + 9; s < b - 4; s += 28) for (const t of [0, 7, -7]) {
       const p = at(e, Math.max(a + 2, Math.min(b - 2, s + t))), g = heightAt(p.x, p.z); if (p.h < 3.6 || g > p.h - 2.6) break;
-      const r = roads.nearestEdge(p.x, p.z, 12), over = r && r.d < ROAD[r.e.type].hw + 1, mid = over && r.e.type === 1 && r.d < .6; if (over && !mid) continue;
+      const r = roads.nearestEdge(p.x, p.z, 12), over = r && r.d < ROAD[r.e.type].hw + 1, mid = over && (r.e.type === 1 || r.e.type === BIG) && r.d < .6; if (over && !mid) continue;
       if (roads.rails && roads.rails().some(l => l.y < p.h && l.poly.pts.some(q => Math.abs(q.x - p.x) < 9 && Math.abs(q.z - p.z) < 9))) continue;
       const o = roads.nearestEdge(p.x, p.z, 9, true); if (o && o.e !== e && pointAt(o.e, o.s).y < p.h - 3) continue;
-      box(p, 0, mid ? 1 : 2.2, 2.2, isWater(p.x, p.z) ? -9 : Math.min(-.4, g - 1), p.h - 2.4, conc2); box(p, 0, R.hw * 2 - 2.4, 1.9, p.h - 2.5, p.h - 1.4, conc2); break;
+      box(p, 0, mid ? (r.e.type === BIG ? .7 : 1) : 2.2, 2.2, isWater(p.x, p.z) ? -9 : Math.min(-.4, g - 1), p.h - 2.4, conc2); box(p, 0, R.hw * 2 - 2.4, 1.9, p.h - 2.5, p.h - 1.4, conc2); break;
     }
     let sd = 1; for (let s = a + 20; s < b - 8; s += 40) { const p = at(e, s); if (heightAt(p.x, p.z) > p.h + .5 || Math.abs(p.x) > HALF + 400) continue; sd = -sd; const u = off(p, sd * (R.hw - .15)), v = off(p, sd * (R.hw - 1.4)); this.b.lampPost.add(u.x, p.h, u.z, .22, 8.4, .22, p.nx, p.nz, .5, .53, .55); this.b.lampPost.add(v.x, p.h + 8.3, v.z, .35, .14, 2.6, p.nx, p.nz, .5, .53, .55); }
     // 出入口の料金所と、行き止まり
@@ -1025,7 +1025,7 @@ export class View {
     // 駅やバス停で待っている人。こんでいる路線ほど多い
     if (near && X) for (const l of X.lines) { const T = l.kind === 'rail', n = Math.min(T ? 26 : 6, Math.ceil(l.load * (T ? 14 : 4))); if (n) for (const s of l.stops) if (!s.out && Math.hypot(s.x - this.cam.x, s.z - this.cam.z) < 500) for (let i = 0; i < n; i++) {
       const r = rnd(s.x + i * 7.7), sd = i % 2 ? 1 : -1, c = col([0x3f6fb0, 0x4a4f57, 0xc94f4f, 0xf0ede4, 0x7fa36b][i % 5]); let p, w, y;
-      if (T) { p = pointAt(l.poly, s.s + (r - .5) * (PLAT * 1.7), o); w = 4.6 + rnd(r * 9) * 2.6; y = l.y + 1.05; } else { const e = this.roads.edges[s.e]; if (!e) break; p = pointAt(e, Math.max(0, Math.min(e.len, s.s + (i >> 1) * 1.2 + 1)), o); w = ROAD[e.type].hw - 1; y = Y.walk; }
+      if (T) { p = pointAt(l.poly, s.s + (r - .5) * (PLAT * 1.7), o); w = 4.6 + rnd(r * 9) * 2.6; y = l.y + 1.05; } else { const e = this.roads.edges[s.e]; if (!e) break; p = pointAt(e, Math.max(0, Math.min(e.len, s.s + (i >> 1) * 1.2 + 1)), o); w = ROAD[e.type].hw - (ROAD[e.type].walk || 1); y = Y.walk; }
       man.add(p.x + p.dz * w * sd, y, p.z - p.dx * w * sd, 1, 1, 1, -p.dz * sd, p.dx * sd, c.r, c.g, c.b);
     } }
     // 近い時だけ、顔・髪型つきの人にかえる
