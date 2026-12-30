@@ -1,8 +1,8 @@
-// 買った土地。地図を5×5の25マス（1マス400m）に分けて、となりから順番に買っていく
+// 買った土地。地図を7×7の49マス（1マス400m）に分けて、となりから順番に買っていく
 import { isFlat, HALF } from './terrain.js';
 
-export const TILE = 400, NT = 5;
-const START = [5, 6, 10, 11, 15, 16];  // 最初から持っている土地（西がわの平地）
+export const TILE = 400, NT = 7;
+const START = [15, 16, 22, 23, 29, 30];  // 最初から持っている土地（西がわの平地）
 const at = v => Math.max(0, Math.min(NT - 1, Math.floor((v + HALF) / TILE)));
 
 const FLAT = Array.from({ length: NT * NT }, (_, k) => {

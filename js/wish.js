@@ -1,4 +1,5 @@
 // 住民のお願い。街の様子を見て、内容を決める。一度に2つまで。時間切れや罰はない
+import { HALF } from './terrain.js';
 const MAX = 2, MAN = 1e4;
 const REST = 30, GAP = 48, SKIP = 40;   // つぎのお願いまでの時間：かなえた後／1つ受けている時／やめた後
 const AGAIN = 240;                      // 同じ種類のお願いが、また来るまでの時間（10か月）
@@ -73,12 +74,12 @@ export const WISH = {
   },
   jam: {
     pop: 800, m: 2, hold: 24, name: '渋滞をなくして', text: '毎日この道がこんでいて、時間ばっかりかかるんだ。なんとかならないかな。', goal: 'この道のこみぐあいを、丸1日80%より下にする', hint: '大通りや6車線にする、別の道を作る、バスや電車を通す…どれがきくかな？', thanks: '道がすいすい！家族とごはんを食べる時間がふえたよ！',
-    find: C => { let b = null, v = 0.95; for (const e of C.roads.liveEdges()) if (!e.fixed && e.len > 30 && top(C, e) > v) { v = top(C, e); b = e; } if (!b) return null; const p = b.pts, i = p.length >> 1, a = p[i - 1] || p[i]; return { x: (p[i].x + a.x) / 2, z: (p[i].z + a.z) / 2 }; },
+    find: C => { let b = null, v = 0.95; for (const e of C.roads.liveEdges()) if (!e.fixed && e.len > 30 && top(C, e) > v && !C.roads.beyond(e)) { v = top(C, e); b = e; } if (!b) return null; const p = b.pts, i = p.length >> 1, a = p[i - 1] || p[i]; return { x: (p[i].x + a.x) / 2, z: (p[i].z + a.z) / 2 }; },
     now: (C, w) => { const r = C.roads.nearestEdge(w.x, w.z, 14) || C.roads.nearestHigh(w.x, w.z, 14); if (!r) return null; const v = top(C, r.e); return { ok: v < 0.8, p: 0.05, say: `今のこみぐあい ${pc(v)}` }; },
   },
   out: {
     pop: 1500, m: 2.5, hold: 24, name: 'となり町へ早く行きたい', text: 'となり町の会社に行く道が、いつも大渋滞なんだ。', goal: 'となり町への道のこみぐあいを、丸1日80%より下にする', hint: '街の中に仕事をふやす、となり町へ電車を通す、高速道路を作る…いろいろな方法があるよ', thanks: 'となり町まで、あっという間！早起きしなくてよくなったよ！',
-    find: C => { for (const e of C.roads.liveEdges()) if (e.fixed && !C.roads.nodes[e.a].hi && top(C, e) > 0.9) return { x: Math.sign(e.x0 + e.x1) * 960, z: e.z0 }; return null; },
+    find: C => { for (const e of C.roads.liveEdges()) if (e.fixed && !C.roads.nodes[e.a].hi && top(C, e) > 0.9) return { x: Math.sign(e.x0 + e.x1) * (HALF - 40), z: e.z0 }; return null; },
     now: (C, w) => { const E = outRoad(C, w); if (!E.length) return null; const v = Math.max(...E.map(e => top(C, e))); return { ok: v < 0.8, p: 0.05, say: `今のこみぐあい ${pc(v)}` }; },
   },
   min: {
@@ -166,7 +167,7 @@ export class Wishes {
     for (const w of (Array.isArray(o.list) ? o.list : []).slice(0, MAX)) {
       if (!w || !Object.hasOwn(WISH, w.k) || this.list.some(v => v.k === w.k)) continue;
       const q = { id: this.id++, k: w.k, yes: !!w.yes, n: num(w.n, 0, 99, 0) | 0, t: num(w.t, 0, 1e8, 0), who: num(w.who, 0, 1e6, 1) | 0, pay: num(w.pay, 0, 2e9, 0), p: 0, say: '' };
-      if (Number.isFinite(w.x) && Number.isFinite(w.z)) { q.x = num(w.x, -1100, 1100, 0); q.z = num(w.z, -1100, 1100, 0); }
+      if (Number.isFinite(w.x) && Number.isFinite(w.z)) { q.x = num(w.x, -HALF - 100, HALF + 100, 0); q.z = num(w.z, -HALF - 100, HALF + 100, 0); }
       if (Number.isFinite(w.v)) q.v = num(w.v, 0, 1e6, 0); if (Number.isFinite(w.b)) q.b = num(w.b, 0, 1e6, 0);
       if (w.line !== undefined) q.line = String(w.line).slice(0, 20);
       this.list.push(q);

@@ -1,6 +1,6 @@
 // バスと電車。路線・乗りかえ・こみぐあい・電車の動き
 import { pointAt } from './roads.js';
-import { inMap, isFlat } from './terrain.js';
+import { inMap, isFlat, HALF, OUT } from './terrain.js';
 
 export const RAIL_Y = 8.4, LEVEL = 6.8;      // 線路の高さ。ほかの線路と交わる時は、もう1段上を通る
 export const CAR_L = 13, PLAT = 40;          // 電車1両の長さ / ホームの長さの半分
@@ -65,7 +65,7 @@ export class Transit {
   /** となり町に近い方のはしを、線路の始まりにする */
   link(pts) {
     const S = pts.filter(p => p.st); if (!S.length) return { pts, side: '' };
-    const a = S[0], b = S[S.length - 1], o = [[a.x + 1000, 'w', 0], [1000 - a.x, 'e', 0], [b.x + 1000, 'w', 1], [1000 - b.x, 'e', 1]].sort((p, q) => p[0] - q[0])[0];
+    const a = S[0], b = S[S.length - 1], o = [[a.x + HALF, 'w', 0], [HALF - a.x, 'e', 0], [b.x + HALF, 'w', 1], [HALF - b.x, 'e', 1]].sort((p, q) => p[0] - q[0])[0];
     return { pts: o[2] ? pts.slice().reverse() : pts, side: o[1] };
   }
   /** 線路の計画。pts=[{x,z,st}]（st=駅） side=となり町へつながる向き（''ならつながない） */
@@ -73,7 +73,7 @@ export class Transit {
     const T = TRANSIT.rail, P = { kind: 'rail', ok: false, reason: '', pts, side, cost: 0, stops: [], times: [], cycle: 0, lvl: 0 };
     const S = pts.filter(p => p.st), full = pts.map(p => ({ x: p.x, z: p.z, st: p.st }));
     P.cost = S.length * T.stop + 2 * 2 * T.unit;
-    if (side) { const f = full[0], sg = side === 'w' ? -1 : 1, z = f.z; if (Math.abs(f.x - sg * 1040) > 120) full.unshift({ x: sg * 1040, z }); full.unshift({ x: sg * 1500, z, out: true }); }
+    if (side) { const f = full[0], sg = side === 'w' ? -1 : 1, z = f.z; if (Math.abs(f.x - sg * (HALF + 40)) > 120) full.unshift({ x: sg * (HALF + 40), z }); full.unshift({ x: sg * OUT, z, out: true }); }
     if (full.length < 2) { P.reason = '駅を2つ以上置いてね'; P.stops = S; return P; }
     const ext = (a, b) => { const l = dist(a, b) || 1; return { x: a.x + (a.x - b.x) / l * 46, z: a.z + (a.z - b.z) / l * 46 }; };
     if (!side) full.unshift(ext(full[0], full[1]));
@@ -88,7 +88,7 @@ export class Transit {
     }
     if (lvl == null && this.roads.airport && L.pts.some(p => this.roads.airport.inside(p.x, p.z, 14))) { P.bend = true; P.reason = '線路は、空港の上を通れないよ'; return P; }
     // ほかの線路とぶつからない高さをさがす
-    const hit = k => this.roads.hitsHigh(L.pts, RAIL_Y + k * LEVEL, 6) || this.rails.some(o => o.lvl === k && o.poly.pts.some(a => Math.abs(a.x) < 1100 && L.pts.some(b => Math.abs(a.x - b.x) < 13 && dist(a, b) < 13)));
+    const hit = k => this.roads.hitsHigh(L.pts, RAIL_Y + k * LEVEL, 6) || this.rails.some(o => o.lvl === k && o.poly.pts.some(a => Math.abs(a.x) < HALF + 100 && L.pts.some(b => Math.abs(a.x - b.x) < 13 && dist(a, b) < 13)));
     if (lvl == null) { P.lvl = [0, 1, 2].find(k => !hit(k)); if (P.lvl === undefined) { P.reason = 'ほかの線路や高速道路が多すぎて、通れないよ'; return P; } } else P.lvl = lvl;
     P.y = RAIL_Y + P.lvl * LEVEL;
     P.half = L.pts.map((_, i) => (i && P.stops.some(s => !s.out && Math.abs((L.cum[i] + L.cum[i - 1]) / 2 - s.s) < PLAT + 5) ? 8.6 : 5.2));
@@ -198,7 +198,7 @@ export class Transit {
     }
     return l.near;
   }
-  keep(list = this.lines) { let v = 0; for (const l of list) { const T = TRANSIT[l.kind]; v += l.stops.filter(s => !s.out).length * T.stopKeep + l.n * T.keep * (l.kind === 'rail' ? l.cars : 1) + (l.poly ? l.poly.len * T.meterKeep : 0); } return v; }
+  keep(list = this.lines) { let v = 0; for (const l of list) { const T = TRANSIT[l.kind]; v += l.stops.filter(s => !s.out).length * T.stopKeep + l.n * T.keep * (l.kind === 'rail' ? l.cars : 1) + (l.poly ? (l.poly.len - (l.side ? 400 : 0)) * T.meterKeep : 0); } return v; }
   income() { let v = 0; for (const l of this.lines) v += (l.last ?? l.month) * TRANSIT[l.kind].fare; return v; }
   settle() { for (const l of this.lines) { l.last = l.month; l.month = 0; } }
 
@@ -235,7 +235,7 @@ export class Transit {
     this.lines = [];
     for (const d of (Array.isArray(list) ? list : []).slice(0, LINES)) {
       if (!d || typeof d !== 'object' || !TRANSIT[d.k] || !Object.hasOwn(TRANSIT, d.k) || !Array.isArray(d.pts)) continue;
-      const pts = d.pts.filter(Array.isArray).slice(0, 40).map(p => ({ x: num(p[0], -1000, 1000, 0), z: num(p[1], -1000, 1000, 0), st: !!p[2] }));
+      const pts = d.pts.filter(Array.isArray).slice(0, 41).map(p => ({ x: num(p[0], -HALF, HALF, 0), z: num(p[1], -HALF, HALF, 0), st: !!p[2] }));
       const P = d.k === 'bus' ? this.busPlan(pts) : pts.length ? this.railPlan(pts, d.side === 'w' || d.side === 'e' ? d.side : '', num(d.lvl, 0, 2, 0) | 0) : { ok: false };
       if (!P.ok && !(d.k === 'bus' && P.stops.length > 1 && P.stops.every(Boolean) && P.stops[0].e != null)) continue;
       const o = { name: String(d.name || TRANSIT[d.k].name).slice(0, 10), c: num(d.c, 0, COLORS.length - 1, 0) | 0, n: num(d.n, 1, TRANSIT[d.k].max, 1) | 0, cars: [2, 4, 6].includes(d.cars) ? d.cars : 2, last: d.last == null ? null : num(d.last, 0, 1e9, 0), month: num(d.month, 0, 1e9, 0), peak: num(d.peak, 0, 50, 0) };

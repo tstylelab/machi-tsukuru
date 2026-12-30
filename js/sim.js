@@ -34,7 +34,7 @@ export const HIST = 240;                 // グラフに残す記録（240か月
 const TOLL = 1500;                       // 高速道路の通行料。車1台が1km走るごとに入るお金（1か月ぶん）
 const FIRE_H = 20;                       // 火事になってから、もえ落ちるまでの時間
 const FIRE_POP = 500;                    // この人口から、火事やどろぼうが起きる
-export const PC = 50, PW = (HALF * 2) / PC; // 空気のよごれを調べるマス（50×50、1マス40m）
+export const PC = 70, PW = (HALF * 2) / PC; // 空気のよごれを調べるマス（70×70、1マス40m）
 const cell = (x, z) => Math.max(0, Math.min(PC - 1, Math.floor((z + HALF) / PW))) * PC + Math.max(0, Math.min(PC - 1, Math.floor((x + HALF) / PW)));
 // 計画停電：道ごとに順番がまわるように、0〜1の番号をつける
 const turn = (e, t) => { const v = Math.sin(e * 12.9898 + t * 78.233) * 43758.5453; return v - Math.floor(v); };
@@ -404,7 +404,7 @@ export class City {
       return;
     }
     if (!route) return;
-    for (const st of route.steps) { const e = this.roads.edges[st.e]; e.acc[st.dir] += this.weight; if (e.type === HIGH && !e.fixed) this.toll += this.weight * e.len / 1000; }
+    for (const st of route.steps) { const e = this.roads.edges[st.e]; e.acc[st.dir] += this.weight; if (e.type === HIGH && !e.fixed && !this.roads.beyond(e)) this.toll += this.weight * e.len / 1000; }
     if (home && home.b && kind !== 'shop') {
       home.b.crush += (1 - home.b.crush) * 0.35;
       const late = route.time / Math.max(route.free, 8);
@@ -574,7 +574,7 @@ export class City {
 
   roadKeep() {
     let v = 0;
-    for (const e of this.roads.liveEdges()) if (!e.fixed) v += (e.len + e.water * (BRIDGE - 1)) * ROAD[e.type].keep;
+    for (const e of this.roads.liveEdges()) if (!e.fixed && !this.roads.beyond(e)) v += (e.len + e.water * (BRIDGE - 1)) * ROAD[e.type].keep;
     return v;
   }
 
@@ -644,7 +644,7 @@ export class City {
   voices() {
     if (this.pop > 150 && (this.hour === 9 || this.hour === 19)) {
       let worst = null, wl = 0.95;
-      for (const e of this.roads.liveEdges()) if (!e.fixed && e.len > 30) for (const d of [0, 1]) {
+      for (const e of this.roads.liveEdges()) if (!e.fixed && e.len > 30 && !this.roads.beyond(e)) for (const d of [0, 1]) {
         const v = this.roads.load(e, d);
         if (v > wl) { wl = v; worst = e; }
       }
@@ -655,7 +655,7 @@ export class City {
     }
     if (this.hour === 9 && this.pop >= ROAD[HIGH].need && !this.roads.hasHigh) {
       const n = this.localOut.find(k => { const e = this.roads.edges[k.edges[0]]; return Math.max(this.roads.load(e, 0), this.roads.load(e, 1)) > 0.9; });
-      if (n) this.say('となり町への道が、大渋滞だよ！「道」で高速道路が作れるよ', { x: Math.sign(n.x) * 960, z: n.z }, 'bad', 200, 'needhigh');
+      if (n) this.say('となり町への道が、大渋滞だよ！「道」で高速道路が作れるよ', { x: Math.sign(n.x) * (HALF - 40), z: n.z }, 'bad', 200, 'needhigh');
     }
     if (this.hour === 8 && this.transit) {
       const l = this.transit.lines.slice().sort((a, b) => b.load - a.load)[0];

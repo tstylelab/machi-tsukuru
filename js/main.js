@@ -5,7 +5,7 @@ import { City } from './sim.js';
 import { Traffic } from './traffic.js';
 import { View } from './render.js';
 import { Land } from './land.js';
-import { ground, setGround } from './terrain.js';
+import { ground, setGround, HALF, OUT } from './terrain.js';
 import { Transit } from './transit.js';
 import { UI } from './ui.js';
 import * as store from './save.js';
@@ -19,10 +19,10 @@ function fresh() {
   W.roads = new Roads();
   const R = W.roads; R.land = new Land();
   // となり町からの道。東西に1本ずつある
-  const a = R.addNode(-1500, 0, true), b = R.addNode(-1000, 0), c = R.addNode(-620, 0);
-  R.addEdge(a, b, 0, 0, 0, { straight: true, fixed: true }); R.addEdge(b, c, 0, 0, 0, { straight: true });
-  const d = R.addNode(1500, 0, true), e = R.addNode(1000, 0), f = R.addNode(820, 0);
-  R.addEdge(d, e, 0, 0, 0, { straight: true, fixed: true }); R.addEdge(e, f, 0, 0, 0, { straight: true });
+  for (const [s, end] of [[-1, 620], [1, 820]]) {
+    const n = [OUT, HALF, 1000, end].map((x, i) => R.addNode(s * x, 0, !i));
+    for (let i = 0; i < 3; i++) R.addEdge(n[i], n[i + 1], 0, 0, 0, { straight: true, fixed: !i });
+  }
   R.refresh();
   W.lots = new Lots(R); W.lots.sync();
   W.city = new City(R, W.lots);
@@ -57,7 +57,7 @@ W.start = (slot, data, name) => {
   fresh();
   W.view.follow = null; W.view.fest = null; W.view.pops = [];
   W.slot = slot; W.past = [];
-  if (data) store.unpack(W, data); else { W.city.name = name; Object.assign(W.view.want, { x: -640, z: 10, dist: 480, yaw: 0, tilt: 0 }); }
+  if (data) { store.unpack(W, data); store.keepOld(slot, data); } else { W.city.name = name; Object.assign(W.view.want, { x: -640, z: 10, dist: 480, yaw: 0, tilt: 0 }); }
   W.traffic.reset();
   W.speed = 1; W.playing = true; due.clear(); startT = performance.now(); W.album.open(W.city.aid);
   seen.road = seen.lot = seen.nature = seen.land = seen.transit = seen.port = -1; month = -1;

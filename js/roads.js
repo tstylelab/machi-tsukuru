@@ -1,5 +1,5 @@
 // 道路網：交差点（nodes）と道（edges）。道はすべて「2次ベジェ曲線」で、まっすぐな道はその特別な場合
-import { inMap, isWater, isMountain, heightAt } from './terrain.js';
+import { inMap, isWater, isMountain, heightAt, HALF, OUT } from './terrain.js';
 
 // hw=歩道までの半分の幅 / cw=車道の半分の幅 / lanes=中央線から車線までの距離（左側通行）
 // v=すいている時の速さ(m/秒) / cap=1時間に通れる台数の目安（片方向） / cost=1mの値段 / keep=1mの毎月の修理代
@@ -109,6 +109,9 @@ export class Roads {
   /** 山や海の形が変わった時に呼ぶ。橋の下がうまった道は、ふつうの道になる */
   reground() { for (const e of this.liveEdges()) { e.fresh = true; if (e.type !== HIGH) this.wet(e); } this.version++; }
 
+  /** まだ買っていない土地を通る道（となり町からの道のつづき）。修理代はかからず、こわせない */
+  beyond(e) { if (!this.land) return false; const p = pointAt(e, e.len / 2); return !this.land.owned(p.x, p.z); }
+
   removeEdge(id) {
     const e = this.edges[id];
     if (!e) return;
@@ -186,7 +189,7 @@ export class Roads {
         if (r.s < slope(a.y, H) + 4 || r.s > e.len - slope(b.y, H) - 4) return { bad: '坂のとちゅうには、つなげないよ' };
         return { kind: 'high', on: e.id, x: r.x, z: r.z, y: H, lvl: e.lvl, join: true };
       }
-      if (Math.abs(x) >= 955) return { kind: 'out', x: Math.sign(x) * 1000, z, y: null };
+      if (Math.abs(x) >= HALF - 45) return { kind: 'out', x: Math.sign(x) * HALF, z, y: null };
       if (link) {
         const g = this.nearestNode(x, z, 12); if (g && !g.outside) return { kind: 'node', id: g.id, x: g.x, z: g.z, y: 0, ground: true };
         const e = this.nearestEdge(x, z, 9); if (e && !e.e.fixed) return { kind: 'edge', x: e.x, z: e.z, y: 0, ground: true };
@@ -210,7 +213,7 @@ export class Roads {
       if (this.airport && this.airport.inside(p.x, p.z, 10)) return fail('ここは空港だよ');
     }
     const joint = [A, B].filter(h => h.join), near = [A, B].filter(h => h.ground), ext = [];
-    for (const h of [A, B]) if (h.kind === 'out') for (let x = 1010; x < 1500; x += 10) ext.push({ x: Math.sign(h.x) * x, z: h.z, s: -1 });
+    for (const h of [A, B]) if (h.kind === 'out') for (let x = HALF + 10; x < OUT; x += 10) ext.push({ x: Math.sign(h.x) * x, z: h.z, s: -1 });
     // ぶつからない高さを、下の段からさがす
     let why = '';
     for (const lvl of [0, 1, 2]) {
@@ -231,7 +234,7 @@ export class Roads {
           if (near.some(h => h.id !== undefined && (h.id === e.a || h.id === e.b) && dist(h.x, h.z, p.x, p.z) < 34)) continue;
           return 'ほかの高速道路に近すぎるよ。もっとはなすか、角度をつけてね';
         }
-        if (this.rails) for (const l of this.rails()) for (const q of l.poly.pts) if (Math.abs(q.x) < 1100 || ext.length) for (const p of all) if (Math.abs(l.y - p.y) < 6.2 && Math.abs(p.x - q.x) < 17 && Math.abs(p.z - q.z) < 17 && dist(p.x, p.z, q.x, q.z) < 17) return '線路にぶつかるよ';
+        if (this.rails) for (const l of this.rails()) for (const q of l.poly.pts) if (Math.abs(q.x) < HALF + 100 || ext.length) for (const p of all) if (Math.abs(l.y - p.y) < 6.2 && Math.abs(p.x - q.x) < 17 && Math.abs(p.z - q.z) < 17 && dist(p.x, p.z, q.x, q.z) < 17) return '線路にぶつかるよ';
         return '';
       })();
       if (!bad) { P.lvl = lvl; P.ok = true; break; }
@@ -250,14 +253,17 @@ export class Roads {
       if (h.kind === 'high') { const r = this.nearestEdge(h.x, h.z, 6, true); return this.splitEdge(r.e.id, r.t, h.x, h.z); }
       if (h.kind === 'edge') { const n = this.nearestNode(h.x, h.z, 5); if (n) return n.id; const r = this.nearestEdge(h.x, h.z, 6); return this.splitEdge(r.e.id, r.t, h.x, h.z); }
       const n = this.addNode(h.x, h.z, false, P.lvl);
-      if (h.kind === 'out') this.addEdge(this.addNode(Math.sign(h.x) * 1500, h.z, true, P.lvl), n, 0, 0, HIGH, { straight: true, fixed: true, lvl: P.lvl });
+      if (h.kind === 'out') this.addEdge(this.addNode(Math.sign(h.x) * OUT, h.z, true, P.lvl), n, 0, 0, HIGH, { straight: true, fixed: true, lvl: P.lvl });
       return n;
     }, a = put(P.hits[0]), b = put(P.hits[1]);
     const e = a !== b ? this.addEdge(a, b, P.cx, P.cz, HIGH, { straight: P.straight, lvl: P.lvl }) : null;
     this.refresh(); return e;
   }
   /** 高速道路をこわしたあと、となり町がわの切れはしも片づける */
-  tidyHigh() { for (const e of [...this.liveEdges()]) if (e.type === HIGH && e.fixed && (this.nodes[e.a].edges.length < 2 && this.nodes[e.b].edges.length < 2)) this.removeEdge(e.id); }
+  tidyHigh() {
+    const end = n => !this.nodes[n].outside && this.nodes[n].edges.length < 2;
+    for (let go = true; go;) { go = false; for (const e of [...this.liveEdges()]) if (e.type === HIGH && (e.fixed || this.beyond(e)) && (end(e.a) || end(e.b))) { this.removeEdge(e.id); go = true; } }
+  }
 
   /** 大通りが近くにあるか */
   nearBig(x, z, r) {

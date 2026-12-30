@@ -1,5 +1,5 @@
 // 空港と飛行機。場所えらび・お客さんの数・音・飛行機の動き（着陸 → ターミナル → 離陸 → 街の上を1周）
-import { inMap, isWater, isMountain, heightAt } from './terrain.js';
+import { inMap, isWater, isMountain, heightAt, HALF } from './terrain.js';
 import { pointAt } from './roads.js';
 
 export const PORT = { L: 325, V0: -38, V1: 118, cost: 45e8, sea: 1e4, need: 10000, keep: 2.2e7, seats: 1500, max: 16 };
@@ -91,14 +91,14 @@ export class Airport {
     let best = null;
     for (const d of [1, -1]) for (const s of [1, -1]) {
       const A = this.arrive(d, s), D = this.depart(d); let c = 1e9;
-      for (const R of [A, D]) for (const q of R.air) { if (Math.abs(q[0]) > 1740 || Math.abs(q[2]) > 1740 || q[1] < 3) continue; const l = this.local(q[0], q[2]); if (Math.abs(l.u) < PORT.L + 20 && Math.abs(l.v) < 60) continue; c = Math.min(c, q[1] - heightAt(q[0], q[2])); }
+      for (const R of [A, D]) for (const q of R.air) { if (Math.abs(q[0]) > HALF + 740 || Math.abs(q[2]) > HALF + 740 || q[1] < 3) continue; const l = this.local(q[0], q[2]); if (Math.abs(l.u) < PORT.L + 20 && Math.abs(l.v) < 60) continue; c = Math.min(c, q[1] - heightAt(q[0], q[2])); }
       if (!best || c > best.c) best = { c, d, s };
     }
     this.clear = best.c; this.d = best.d; this.s = best.s;
   }
   pts(d, L) { return L.map(([u, v, y, w]) => { const p = this.at(u * d, v); return [p.x, y, p.z, w]; }); }
   arrive(d, s, g = 0) {
-    const G = g * d, air = this.pts(d, [[-1900, s * 1500, 330, 82], [-1720, s * 820, 255, 80], [-1340, s * 230, 155, 74], [-930, 0, 77, 68], [-600, 0, 41, 64], [-230, 0, 0, 58]]);
+    const G = g * d, air = this.pts(d, [[-2400, s * 2300, 430, 84], [-1900, s * 1500, 330, 82], [-1720, s * 820, 255, 80], [-1340, s * 230, 155, 74], [-930, 0, 77, 68], [-600, 0, 41, 64], [-230, 0, 0, 58]]);
     const gnd = this.pts(d, [[180, 0, 0, 13], [226, 4, 0, 8], [240, 17, 0, 7], [226, 30, 0, 8], [180, TAXI, 0, 13], [G + 40, TAXI, 0, 11], [G + 20, TAXI, 0, 6], [G + 5, TAXI + 5, 0, 5], [G, TAXI + 18, 0, 4], [G, 68, 0, 1.2]]);
     return { air: route(air).p, all: () => route([...air, ...gnd]) };
   }
@@ -109,14 +109,14 @@ export class Airport {
     // 街の上を大きくひとまわりしてから、遠くへ飛んでいく
     const q = this.at(850 * d, 0); let h = Math.atan2(this.uz * d, this.ux * d), y = 125, done = 0;
     const turn = q.x * Math.sin(h) - q.z * Math.cos(h) >= 0 ? 1 : -1; this.turn = turn; // 1=街が右がわに見える
-    for (let i = 0; i < 190; i++) {
+    for (let i = 0; i < 230; i++) {
       const r = Math.hypot(q.x, q.z) || 1, out = done > 5.6; // 5.6ラジアン（ほぼ1周）まわったら、まっすぐ遠くへ
       const goal = out ? h : Math.atan2(q.z, q.x) + turn * (Math.PI / 2 + Math.max(-1.1, Math.min(1.1, (r - 780) / 330)));
       let k = goal - h; k = Math.atan2(Math.sin(k), Math.cos(k)); k = Math.max(-0.115, Math.min(0.115, k)); h += k;
       const t0 = Math.atan2(q.z, q.x); q.x += Math.cos(h) * 40; q.z += Math.sin(h) * 40;
       if (!out && i > 8) { const e = Math.atan2(q.z, q.x) - t0; done += turn * Math.atan2(Math.sin(e), Math.cos(e)); }
       y = Math.min(out ? 520 : 310, y + 4.5); air.push([q.x, y, q.z, 86]);
-      if (out && Math.hypot(q.x, q.z) > 2700) break;
+      if (out && Math.hypot(q.x, q.z) > 3000) break;
     }
     return { air: route(air).p, all: () => route([...gnd, ...air]) };
   }
@@ -189,7 +189,7 @@ export class Airport {
   pack() { return { x: this.x, z: this.z, r: this.r, y: this.y, n: this.n, name: this.name, last: this.last === null ? null : Math.round(this.last), ro: Object.fromEntries(this.routes.filter(r => r.n || r.month || r.last).map(r => [r.D.k, [r.n, r.last === null ? null : Math.round(r.last), Math.round(r.month)]])) }; }
   static unpack(roads, d) {
     if (!d || typeof d !== 'object' || !Number.isFinite(d.x) || !Number.isFinite(d.z)) return null;
-    const A = new Airport(roads, num(d.x, -1000, 1000, 0), num(d.z, -1000, 1000, 0), num(d.r, 0, 3, 0) | 0);
+    const A = new Airport(roads, num(d.x, -HALF, HALF, 0), num(d.z, -HALF, HALF, 0), num(d.r, 0, 3, 0) | 0);
     A.y = num(d.y, 0.2, 1.5, 0.2); A.name = String(d.name || '空港').slice(0, 10);
     const ro = d.ro && typeof d.ro === 'object' ? d.ro : null; let left = PORT.max;
     if (ro) for (const r of A.routes) { const v = Object.hasOwn(ro, r.D.k) && Array.isArray(ro[r.D.k]) ? ro[r.D.k] : [0, null, 0]; r.n = num(v[0], 0, left, 0) | 0; left -= r.n; r.last = v[1] == null ? null : num(v[1], 0, 1e9, 0); r.month = num(v[2], 0, 1e9, 0); }

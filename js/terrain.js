@@ -1,6 +1,7 @@
 // 地形：海・川・山・平地。単位はメートル。x=東が＋、z=南が＋、y=高さ
-export const HALF = 1000;        // 街を作れる範囲（中心から±1000m＝2km四方）
-const VIEW = 1760;               // 見た目として作る地形の範囲
+export const HALF = 1400;        // 街を作れる範囲（中心から±1400m＝2.8km四方）
+export const OUT = 1900;         // となり町への道や線路が終わる所
+const VIEW = 2176;               // 見た目として作る地形の範囲（区画 DIG の倍数にする。前の版の1760と、区画の線がそろう）
 export const CELL = 16;          // 地形のマスの細かさ
 export const N = (VIEW * 2) / CELL;
 export const WATER_Y = -2;
@@ -33,7 +34,7 @@ function rawHeight(x, z) {
   // 北の山と、東西の丘。z=0 の近くは、となり町への道が通る谷
   const wob = fbm(x / 260 + 7, z / 260 + 3);
   const north = smooth(-590, -1250, z + (wob - 0.5) * 260);
-  const side = smooth(1030, 1500, Math.abs(x)) * (1 - Math.exp(-((z / 130) ** 2)));
+  const side = smooth(1430, 1900, Math.abs(x)) * (1 - Math.exp(-((z / 130) ** 2)));
   const river = Math.abs(x - riverX(z));
   const width = riverW(z);
   const valley = smooth(width + 14, width + 260, river);

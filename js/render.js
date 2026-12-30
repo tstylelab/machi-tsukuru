@@ -12,6 +12,7 @@ import { PORT, GATES } from './airport.js';
 const Y = { field: 0.05, pad: 0.09, walk: 0.13, road: 0.17, mark: 0.21, shade: 0.27, heat: 0.3, plan: 0.5 };
 const C = h => new THREE.Color(h);
 const lerp = (a, b, t) => a + (b - a) * t;
+export const FAR = 2600; // 一番遠くから見る時のきょり
 const smooth = (a, b, v) => { const t = Math.max(0, Math.min(1, (v - a) / (b - a))); return t * t * (3 - 2 * t); };
 const rnd = s => { const v = Math.sin(s * 127.1 + 11.7) * 43758.5453; return v - Math.floor(v); };
 
@@ -212,7 +213,7 @@ export class View {
   makeTerrain() {
     const { heights, n, cell, half } = heightGrid();
     const g = new THREE.BufferGeometry(), N1 = n + 1;
-    const pos = new Float32Array(N1 * N1 * 3), col = new Float32Array(N1 * N1 * 3), F = this.landTone = new Float32Array(N1 * N1), idx = [], K = 5, part = Array.from({ length: K * K }, () => []);
+    const pos = new Float32Array(N1 * N1 * 3), col = new Float32Array(N1 * N1 * 3), F = this.landTone = new Float32Array(N1 * N1), idx = [], K = 6, part = Array.from({ length: K * K }, () => []);
     const P = this.landPaint = { grass: C(0x8fae62), soil: C(0xb29c70), cliff: C(0xa58d6b), cliff2: C(0x7f9158), grass2: C(0x7b9f58), forest: C(0x4c7247), forest2: C(0x3d6241), rock: C(0x8d8676), sand: C(0xd9cba0), bed: C(0x6d8a80), c: new THREE.Color() };
     for (let j = 0; j < N1; j++) for (let i = 0; i < N1; i++) {
       const k = j * N1 + i, x = i * cell - half, z = j * cell - half, h = heights[k];
@@ -223,7 +224,7 @@ export class View {
     }
     g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setAttribute('color', new THREE.BufferAttribute(col, 3));
     g.setIndex(idx); g.computeVertexNormals(); this.terra = g;
-    // 25枚に分けて、画面の外の地形は描かない
+    // 36枚に分けて、画面の外の地形は描かない
     this.scene.add(this.land = new THREE.Group());
     for (const ix of part) {
       const p = new THREE.BufferGeometry(), box = new THREE.Box3(), v = new THREE.Vector3();
@@ -370,20 +371,22 @@ export class View {
   // ---------- 田んぼと木 ----------
   makeFields() {
     this.fields = []; this.trees = [];
-    for (let x = -960; x <= 960; x += 44) for (let z = -480; z <= 640; z += 34) {
+    for (let x = -1356; x <= 1356; x += 44) for (let z = -480; z <= 640; z += 34) {
       if (fbm(x / 330 + 3, z / 330 + 8) < 0.5 || Math.abs(z) < 30) continue;
       let ok = true;
       for (const a of [-20, 0, 20]) for (const b of [-16, 16]) if (!isFlat(x + a, z + b)) ok = false;
       if (ok) this.fields.push({ x, z, tone: 0.86 + rnd(x * 3 + z) * 0.2 });
     }
-    for (let i = 0; i < 9000 && this.trees.length < 3000; i++) {
-      const x = (rnd(i) - 0.5) * 3000, z = (rnd(i + 0.37) - 0.5) * 3000, h = heightAt(x, z);
-      if (h < -0.4) continue;
+    const far = 14000; let near = 0; // はじめの9000回は前からある場所、そのあとは広げた外がわ
+    for (let i = 0; i < far; i++) {
+      if (i < 9000 && near >= 3000) i = 9000;
+      const w = i < 9000 ? 3000 : 3700, x = (rnd(i) - 0.5) * w, z = (rnd(i + 0.37) - 0.5) * w, h = heightAt(x, z);
+      if (h < -0.4 || (i >= 9000 && Math.abs(x) < 1500 && Math.abs(z) < 1500)) continue;
       const hill = h > 2;
       if (!hill && (rnd(i + 0.71) > 0.2 || fbm(x / 90, z / 90) < 0.48)) continue;
       if (h > 210) continue;
       if (!hill && this.fields.some(f => Math.abs(f.x - x) < 24 && Math.abs(f.z - z) < 19)) continue;
-      this.trees.push({ x, z, y: h - 0.2, hill, kind: hill && rnd(i + 0.2) < 0.7 ? 'cone' : !hill && rnd(i + 0.5) < 0.35 ? 'sakura' : 'leaf', size: (hill ? 9 : 6) + rnd(i + 0.9) * 5, tone: 0.8 + rnd(i + 0.6) * 0.35 });
+      this.trees.push({ x, z, y: h - 0.2, hill, kind: hill && rnd(i + 0.2) < 0.7 ? 'cone' : !hill && rnd(i + 0.5) < 0.35 ? 'sakura' : 'leaf', size: (hill ? 9 : 6) + rnd(i + 0.9) * 5, tone: 0.8 + rnd(i + 0.6) * 0.35 }); near++;
     }
     // 川ぞいの桜なみ木
     for (let z = -440; z < 620; z += 26) for (const sd of [-1, 1]) {
@@ -1076,7 +1079,7 @@ export class View {
     const c = this.cam, w = this.want, k = 1 - Math.exp(-dt * 14);
     const fo = this.follow;
     if (fo) { if (fo.gone || r0(this)) this.follow = null; else { w.x = fo.x; w.z = fo.z; } }
-    w.dist = Math.max(9, Math.min(1500, w.dist)); w.x = Math.max(-1050, Math.min(1050, w.x)); w.z = Math.max(-1000, Math.min(1000, w.z));
+    w.dist = Math.max(9, Math.min(FAR, w.dist)); w.x = Math.max(-HALF - 50, Math.min(HALF + 50, w.x)); w.z = Math.max(-HALF, Math.min(HALF, w.z));
     w.tilt = Math.max(-0.45, Math.min(0.8, w.tilt));
     for (const f of ['x', 'z', 'dist', 'yaw', 'tilt']) c[f] += (w[f] - c[f]) * k;
     const cam = this.camera, r = this.ride;
