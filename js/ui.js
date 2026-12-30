@@ -459,20 +459,37 @@ export class UI {
     if (A.P.cost > C.money) return this.no(`お金が足りません（${yen(A.P.cost)}かかります）`);
     const L = this.portLost(A), go = () => {
       W.mark(); C.money -= A.P.cost; for (const l of L) l.b = null; W.roads.airport = A; A.link(); W.roadsChanged(); this.beep('good'); this.setTool('look');
-      Object.assign(W.view.want, { x: A.x, z: A.z, dist: 560 }); this.toast(A.on ? '空港ができました！もうすぐ飛行機が来るよ' : '空港ができました！入口に道をつなぐと、飛行機が来るよ', 5000); this.showPort(); this.refresh();
+      Object.assign(W.view.want, { x: A.x, z: A.z, dist: 560 }); this.toast(A.on ? '空港ができました！「行き先をえらぶ」で、空路を決めよう' : '空港ができました！入口に道をつなぐと、飛行機が来るよ', 5000); this.showPort(); this.refresh();
     };
     return L.length ? this.confirm('空港を作りますか？', `空港の場所と、飛行機の通り道にある建物${L.length}けんが、なくなります。ねだんは${yen(A.P.cost)}です。`, '作る', go) : go();
   }
   showPort() {
     const W = this.W, A = W.roads.airport; if (!A) return;
-    this.card = { port: A }; const v = A.want / A.cap;
-    this.showCard(`<h3>${esc(A.name)}</h3>${A.on ? '' : '<p class="bad">入口に道がつながっていません。黄色い所のまわりに、道を引いてね</p>'}<dl><dt>先月のお客さん</dt><dd>${A.last === null ? '来月わかるよ' : Math.round(A.last).toLocaleString() + '人'}</dd><dt>席のうまり方</dt><dd class="${v > 1 ? 'bad' : 'good'}">${v > 1 ? '席が足りない！' : Math.round(v * 100) + '%'}</dd><dt>毎月のもうけ</dt><dd>${signed(A.income() - A.keep())}</dd></dl>
-      <div class="step"><span>1日の飛行機</span><button class="btn" id="p0" ${A.n < 2 ? 'disabled' : ''}>−</button><b>${A.n}</b><button class="btn" id="p1" ${A.n >= PORT.max ? 'disabled' : ''}>＋</button></div>
-      <p>ふやすとたくさん運べるけれど、まわりの家がうるさくなるよ</p><div class="row"><button class="btn main" id="pR">飛行機に乗る</button><button class="btn" id="pM">名前をかえる</button><button class="btn red" id="pD">なくす</button></div>`);
-    const set = d => { A.n += d; this.beep('tap'); this.showPort(); this.refresh(); };
-    $('p0').onclick = () => set(-1); $('p1').onclick = () => set(1); $('pR').onclick = () => this.rideAny('plane');
+    this.card = { port: A }; const C = W.city, on = A.routes.filter(r => r.n), full = on.filter(r => A.demand(C, r) > r.n * PORT.seats).length, sum = on.reduce((t, r) => t + A.gain(C, r), -PORT.keep);
+    this.showCard(`<h3>${esc(A.name)}</h3>${A.on ? '' : '<p class="bad">入口に道がつながっていません。黄色い所のまわりに、道を引いてね</p>'}<dl><dt>先月のお客さん</dt><dd>${A.last === null ? '来月わかるよ' : Math.round(A.last).toLocaleString() + '人'}</dd><dt>1日の飛行機</dt><dd>${A.n}回（${PORT.max}回まで）</dd>${A.on ? `<dt>1か月のもうけ（予想）</dt><dd class="${sum < 0 ? 'bad' : 'good'}">${signed(sum)}</dd>` : ''}</dl>
+      <p><b>行き先</b>：${on.map(r => r.D.name).join('・')}</p>${full && A.on ? `<p class="bad">席が足りない行き先が、${full}つあるよ</p>` : ''}
+      <div class="row"><button class="btn main" id="pE">行き先をえらぶ</button><button class="btn" id="pR">飛行機に乗る</button><button class="btn" id="pM">名前をかえる</button><button class="btn red" id="pD">なくす</button></div>`);
+    $('pE').onclick = () => { $('toast').classList.remove('on'); this.airRoutes(); }; $('pR').onclick = () => this.rideAny('plane');
     $('pM').onclick = () => { this.panel(`<h2>空港の名前をかえる</h2><input type="text" id="nm" maxlength="10" autocomplete="off" value="${esc(A.name)}"><div class="row foot"><button class="btn" data-x>やめる</button><button class="btn main" id="ok">決める</button></div>`); const go = () => { const t = $('nm').value.trim(); if (!t) return this.no('名前を入れてね'); A.name = t; this.close(); this.showPort(); }; $('ok').onclick = go; $('nm').onkeydown = e => { if (e.key === 'Enter' && !e.isComposing) go(); }; $('nm').focus(); };
     $('pD').onclick = () => this.confirm(`「${A.name}」をなくしますか？`, '使ったお金はもどりません。', 'なくす', () => { W.mark(); W.roads.airport = null; for (const e of W.roads.liveEdges()) e.fresh = true; W.roadsChanged(); this.closeCard(); this.refresh(); }, true);
+  }
+  /** 空路：行き先ごとに、1日に何回飛ばすかを決める */
+  airRoutes() {
+    const W = this.W, A = W.roads.airport, C = W.city; if (!A) return; const man = v => Math.round(v).toLocaleString() + '人';
+    const row = (r, i) => {
+      const D = r.D, w = A.demand(C, r), seat = r.n * PORT.seats, g = A.gain(C, r), name = `<div><b>${D.name}</b><small>${D.time}</small></div>`;
+      if (!A.open(C, r)) return `<div class="air lock">${name}<p>人口が${D.need.toLocaleString()}人になると、飛ばせるよ</p></div>`;
+      const word = !r.n ? '' : w > seat * 1.02 ? '<span class="bad">席が足りない！</span>' : w < seat * 0.5 ? '<span class="warn">空いている席が多い</span>' : '<span class="good">ちょうどいい</span>';
+      return `<div class="air ${r.n ? 'fly' : ''}">${name}<p>行きたい人 ${man(w)}${r.n ? `　席 ${man(seat)}<br>${word}　もうけ <span class="${g < 0 ? 'bad' : ''}">${signed(g)}</span>` : '<br>まだ飛んでいません'}</p><div class="step"><button class="btn" data-m="${i}" aria-label="${D.name}をへらす" ${r.n && A.n > 1 ? '' : 'disabled'}>−</button><b>${r.n}</b><button class="btn" data-p="${i}" aria-label="${D.name}をふやす" ${A.n < PORT.max ? '' : 'disabled'}>＋</button></div></div>`;
+    };
+    const top = $('panelBody').scrollTop, was = !$('panel').hidden && !!$('panelBody').querySelector('.air'), sum = A.routes.reduce((t, r) => t + A.gain(C, r), -PORT.keep), R = A.routes.map(row);
+    this.panel(`<h2>行き先をえらぶ</h2><p>1日に飛ばす回数を決めよう。1日1回で、1か月に${PORT.seats.toLocaleString()}人が乗れるよ。遠い所は運賃が高いけれど、飛ばすお金もたくさんかかる。</p>${A.on ? '' : '<p class="bad">空港の入口に道をつなぐと、飛びはじめるよ</p>'}
+      <h3>日本の中</h3>${R.filter((_, i) => !A.routes[i].D.sea).join('')}<h3>海外</h3>${R.filter((_, i) => A.routes[i].D.sea).join('')}
+      <p>飛行機をふやすほど、空港のまわりの家がうるさくなるよ</p><div class="airsum"><span>1日 <b>${A.n}</b>回（${PORT.max}回まで）</span><span>空港そのものの費用 ${signed(-PORT.keep)}</span><span>1か月のもうけ（予想） <b class="${sum < 0 ? 'bad' : 'good'}">${signed(sum)}</b></span><button class="btn main" data-x>できた</button></div>`);
+    $('panelBody').scrollTop = was ? top : 0;
+    const set = (i, d) => { A.routes[i].n += d; this.beep('tap'); this.airRoutes(); this.refresh(); };
+    for (const b of $('panelBody').querySelectorAll('[data-m]')) b.onclick = () => set(+b.dataset.m, -1);
+    for (const b of $('panelBody').querySelectorAll('[data-p]')) b.onclick = () => set(+b.dataset.p, 1);
   }
   // ---------- バスと電車 ----------
   transitOptions(o) {
@@ -709,7 +726,7 @@ export class UI {
     const place = p => (p.air ? '空港' : p.outside ? 'となり町' : p.b && p.zone ? KIND[p.zone][p.b.lv].name : '街の中');
     return { go: `会社へ（${place(c.to)}）`, back: '家に帰るところ', shop: `買い物へ（${place(c.to)}）`, dust: 'ゴミを集めています', bus: c.hold > 0 ? 'バス停で、お客さんを乗せています' : 'お客さんを乗せて走っています', truck: `荷物を運ぶ（${place(c.to)}へ）` }[c.kind];
   }
-  carName(c) { return c.kind === 'plane' ? c.name : c.kind === 'train' ? c.line.name : c.look ? c.name + 'さん' : c.kind === 'truck' ? 'トラック' : c.kind === 'dust' ? 'ゴミ収集車' : c.kind === 'bus' ? c.line.name : c.name + 'さんの車'; }
+  carName(c) { return c.kind === 'plane' ? (c.to ? (c.st === 'arr' ? c.to + 'から来た ' : c.to + '行き ') : '') + c.name : c.kind === 'train' ? c.line.name : c.look ? c.name + 'さん' : c.kind === 'truck' ? 'トラック' : c.kind === 'dust' ? 'ゴミ収集車' : c.kind === 'bus' ? c.line.name : c.name + 'さんの車'; }
   /** 歩いている人：顔と今の気持ち */
   showWalker(p) {
     const V = this.W.view, m = moodOf(p.sat), b = p.home && p.home.b; let word = ['この街はくらしやすいな！', 'まあまあかな', 'こまったなあ…'][m];
@@ -725,7 +742,7 @@ export class UI {
   }
   showCar(c) {
     this.card = { car: c };
-    this.showCard(`<h3>${esc(this.carName(c))}</h3><dl><dt>${['bus', 'dust', 'plane', 'train'].includes(c.kind) ? '今' : '行き先'}</dt><dd>${this.carText(c)}</dd><dt>今の速さ</dt><dd>時速${Math.round(c.v * 3.6)}km</dd></dl><div class="row"><button class="btn main" id="cRide">${c.kind === 'bus' ? 'このバス' : c.kind === 'plane' ? 'この飛行機' : 'この車'}に乗る</button>${c.kind === 'bus' ? '<button class="btn" id="cLine">路線を見る</button>' : ''}</div>`);
+    this.showCard(`<h3>${esc(this.carName(c))}</h3><dl>${c.to && c.kind === 'plane' ? `<dt>${c.st === 'arr' ? 'どこから' : '行き先'}</dt><dd>${c.to}</dd>` : ''}<dt>${['bus', 'dust', 'plane', 'train'].includes(c.kind) ? '今' : '行き先'}</dt><dd>${this.carText(c)}</dd><dt>今の速さ</dt><dd>時速${Math.round(c.v * 3.6)}km</dd></dl><div class="row"><button class="btn main" id="cRide">${c.kind === 'bus' ? 'このバス' : c.kind === 'plane' ? 'この飛行機' : 'この車'}に乗る</button>${c.kind === 'bus' ? '<button class="btn" id="cLine">路線を見る</button>' : ''}</div>`);
     if ($('cLine')) $('cLine').onclick = () => this.showLine(c.line);
     $('cRide').onclick = () => this.enterRide(c);
   }
@@ -776,7 +793,7 @@ export class UI {
     if (r) {
       if (r.car.kind === 'train' && !(this.W.transit.lines.includes(r.car.line) && r.car.line.trains.includes(r.car.t))) return this.leaveRide();
       if (r.car.kind === 'plane' && !(this.W.roads.airport && (r.car.gone || this.W.roads.airport.planes.includes(r.car)))) return this.leaveRide();
-      if (r.car.gone) { this.toast(r.car.kind === 'plane' ? '飛行機は、遠くの街へ飛んでいきました！' : r.car.look ? `${r.car.name}さんは、家に帰りました` : r.car.wait > 150 ? '渋滞で動けなくて、あきらめて帰りました…' : r.car.kind === 'truck' ? '荷物がとどきました！' : r.car.kind === 'bus' ? '終点に着きました！' : r.car.kind === 'dust' ? 'ゴミを集め終わりました！' : `${r.car.name}さん、とうちゃく！`); this.leaveRide(); return; }
+      if (r.car.gone) { this.toast(r.car.kind === 'plane' ? `飛行機は、${r.car.to || '遠くの街'}へ飛んでいきました！` : r.car.look ? `${r.car.name}さんは、家に帰りました` : r.car.wait > 150 ? '渋滞で動けなくて、あきらめて帰りました…' : r.car.kind === 'truck' ? '荷物がとどきました！' : r.car.kind === 'bus' ? '終点に着きました！' : r.car.kind === 'dust' ? 'ゴミを集め終わりました！' : `${r.car.name}さん、とうちゃく！`); this.leaveRide(); return; }
       $('rideName').textContent = this.carName(r.car);
       $('rideInfo').textContent = `${this.carText(r.car)}　時速${Math.round(r.car.v * 3.6)}km`;
     }

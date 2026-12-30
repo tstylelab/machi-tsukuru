@@ -662,6 +662,7 @@ export class City {
       if (l && l.load > 1.35) this.say(`${l.name}がぎゅうぎゅうで、つぶれそう！`, l.stops[l.stops.length - 1], 'bad', 60, 'crowd');
     }
     if (this.hour === 14 && this.pop >= 10000 && !this.port && this.money > 50 * OKU) this.say('飛行機に乗って旅行したいな。「施設」で空港が作れるよ', null, 'good', 480, 'port');
+    if (this.hour === 10 && this.port && this.port.on) { const r = this.port.routes.find(r => r.D.need && !r.n && this.port.open(this, r)); if (r) this.say(`飛行機で${r.D.name}に行ってみたいな。空港の「行き先をえらぶ」で飛ばせるよ`, this.port, 'good', 720, 'fly' + r.D.k); }
     if (this.hour === 14 && this.port && !this.port.on) this.say('空港の入口に、道をつなげてね', this.port, 'bad', 48, 'portroad');
     if (this.hour === 10) {
       const v = this.trash.need / this.trash.have;

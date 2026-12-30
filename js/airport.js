@@ -2,7 +2,18 @@
 import { inMap, isWater, isMountain, heightAt } from './terrain.js';
 import { pointAt } from './roads.js';
 
-export const PORT = { L: 325, V0: -38, V1: 118, cost: 45e8, sea: 1e4, need: 10000, keep: 2.2e7, flight: 1.2e6, fee: 6000, seats: 1500, max: 16 };
+export const PORT = { L: 325, V0: -38, V1: 118, cost: 45e8, sea: 1e4, need: 10000, keep: 2.2e7, seats: 1500, max: 16 };
+// 行き先。w=乗りたい人の多さ / fee=1人の運賃のうち空港に入るお金 / cost=1日1便を飛ばす、1か月の費用 / need=飛ばせるようになる人口
+export const DEST = [
+  { k: 'tokyo', name: '東京', time: '約1時間', w: 0.42, fee: 5000, cost: 1e6 },
+  { k: 'osaka', name: '大阪', time: '約1時間', w: 0.28, fee: 4500, cost: 0.9e6 },
+  { k: 'fukuoka', name: '福岡', time: '約1時間半', w: 0.2, fee: 6500, cost: 1.6e6 },
+  { k: 'sapporo', name: '札幌', time: '約2時間', w: 0.24, fee: 7500, cost: 2.2e6 },
+  { k: 'okinawa', name: '沖縄', time: '約2時間半', w: 0.28, fee: 8500, cost: 3e6 },
+  { k: 'seoul', name: 'ソウル', time: '約2時間半', w: 0.15, fee: 9500, cost: 4e6, need: 15000, sea: true },
+  { k: 'taipei', name: '台北', time: '約4時間', w: 0.13, fee: 12000, cost: 6e6, need: 20000, sea: true },
+  { k: 'hawaii', name: 'ハワイ', time: '約8時間', w: 0.15, fee: 20000, cost: 1.4e7, need: 30000, sea: true },
+];
 export const GATES = [-84, -28, 28, 84];       // 飛行機をとめる場所（滑走路にそった向きの位置）
 const TAXI = 34, LEN = 36, ROAD_R = 46;        // 誘導路の位置 / 飛行機の長さ / 道とつながるきょり
 const num = (v, a, b, d) => (Number.isFinite(v) ? Math.min(b, Math.max(a, v)) : d);
@@ -33,9 +44,14 @@ export class Airport {
   constructor(roads, x, z, r) {
     this.roads = roads; this.x = Math.round(x / 10) * 10; this.z = Math.round(z / 10) * 10; this.r = r & 3;
     this.ux = [1, 0, -1, 0][this.r]; this.uz = [0, 1, 0, -1][this.r];
-    this.name = '空港'; this.n = 4; this.month = 0; this.last = null; this.want = 0; this.y = 0.2;
+    this.name = '空港'; this.want = 0; this.y = 0.2;
+    this.routes = DEST.map(D => ({ D, n: 0, month: 0, last: null, turn: 0 })); this.share(4); // 空路。n=1日に飛ぶ回数
     this.planes = []; this.busy = null; this.timer = 2; this.count = 0; this.spot = null; this.on = false; this.version = version++;
   }
+  /** 1日の便を、乗りたい人の多い国内の行き先から順番に分ける（はじめの空路・昔のセーブ） */
+  share(n) { for (const r of this.routes) r.n = 0; for (let i = 0; i < n; i++) { let b = null; for (const r of this.routes) if (!r.D.need && (!b || r.D.w / (r.n + 1) > b.D.w / (b.n + 1))) b = r; b.n++; } }
+  get n() { let n = 0; for (const r of this.routes) n += r.n; return n; }
+  get last() { let n = null; for (const r of this.routes) if (r.last !== null) n = (n || 0) + r.last; return n; }
   /** 空港の中の位置（u=滑走路の向き、v=ターミナルの向き）→ 街の位置 */
   at(u, v) { return { x: this.x + this.ux * u - this.uz * v, z: this.z + this.uz * u + this.ux * v }; }
   local(x, z) { const a = x - this.x, b = z - this.z; return { u: a * this.ux + b * this.uz, v: -a * this.uz + b * this.ux }; }
@@ -115,19 +131,25 @@ export class Airport {
   }
 
   // ---------- お客さんとお金 ----------
-  /** 1か月に、飛行機に乗りたい人の数。住みやすい街には観光客も来る */
-  demand(C) { return this.on ? C.pop * 0.42 + Math.max(0, C.sat - 50) * 90 + C.joyful * 160 : 0; }
+  /** 1か月に、この行き先へ飛行機で行き来したい人の数。住みやすい街には観光客も来る */
+  demand(C, r) { return (C.pop * 0.42 + Math.max(0, C.sat - 50) * 90 + C.joyful * 160) * r.D.w; }
+  carry(C, r) { return Math.min(this.demand(C, r), r.n * PORT.seats); }
+  /** この行き先の、1か月のもうけの予想（空港そのものの費用は入れない） */
+  gain(C, r) { return this.carry(C, r) * r.D.fee - r.n * r.D.cost; }
+  open(C, r) { return !r.D.need || C.best >= r.D.need; }
   get cap() { return this.n * PORT.seats; }
-  hour(C) { this.want = this.demand(C); this.month += Math.min(this.want, this.cap) / 24; }
-  settle() { this.last = this.month; this.month = 0; }
-  income() { return (this.last ?? 0) * PORT.fee; }
-  keep() { return PORT.keep + this.n * PORT.flight; }
+  hour(C) { this.want = 0; if (this.on) for (const r of this.routes) if (r.n) { const c = this.carry(C, r); this.want += c; r.month += c / 24; } }
+  settle() { for (const r of this.routes) { r.last = r.month; r.month = 0; } }
+  income() { let v = 0; for (const r of this.routes) v += (r.last ?? 0) * r.D.fee; return v; }
+  keep() { let v = PORT.keep; for (const r of this.routes) v += r.n * r.D.cost; return v; }
   /** 観光客のために、ふえるお店の仕事 */
-  get tour() { return this.on ? Math.min(this.want, this.cap) * 0.018 : 0; }
+  get tour() { return this.on ? this.want * 0.018 : 0; }
+  /** 次に来る飛行機の行き先。便の多い所ほど、よく出てくる */
+  next() { const n = this.n; let b = null; for (const r of this.routes) if (r.n) { r.turn += r.n; if (!b || r.turn > b.turn) b = r; } if (b) b.turn -= n; return b ? b.D.name : ''; }
 
   // ---------- 目に見える飛行機 ----------
   put(st, g) {
-    const p = { id: `p${++this.count}`, kind: 'plane', gate: g, st, path: null, s: 0, hold: 0, x: 0, y: 0, z: 0, dx: 1, dz: 0, pitch: 0, bank: 0, v: 0, len: LEN, c: this.count % 5, name: `マチ航空 ${100 + this.count * 3}便`, gone: false };
+    const p = { id: `p${++this.count}`, kind: 'plane', gate: g, st, path: null, s: 0, hold: 0, x: 0, y: 0, z: 0, dx: 1, dz: 0, pitch: 0, bank: 0, v: 0, len: LEN, c: this.count % 5, name: `マチ航空 ${100 + this.count * 3}便`, to: this.next(), gone: false };
     if (st === 'arr') { p.path = this.arrive(this.d, this.s, GATES[g]).all(); this.busy = p; } else { p.path = this.arrive(this.d, this.s, GATES[g]).all(); p.s = p.path.len; p.st = 'gate'; p.hold = 6 + Math.random() * 20; }
     this.place(p); p.bank = 0; this.planes.push(p); return p;
   }
@@ -164,11 +186,17 @@ export class Airport {
   }
 
   // ---------- 保存 ----------
-  pack() { return { x: this.x, z: this.z, r: this.r, y: this.y, n: this.n, name: this.name, last: this.last === null ? null : Math.round(this.last), month: Math.round(this.month) }; }
+  pack() { return { x: this.x, z: this.z, r: this.r, y: this.y, n: this.n, name: this.name, last: this.last === null ? null : Math.round(this.last), ro: Object.fromEntries(this.routes.filter(r => r.n || r.month || r.last).map(r => [r.D.k, [r.n, r.last === null ? null : Math.round(r.last), Math.round(r.month)]])) }; }
   static unpack(roads, d) {
     if (!d || typeof d !== 'object' || !Number.isFinite(d.x) || !Number.isFinite(d.z)) return null;
     const A = new Airport(roads, num(d.x, -1000, 1000, 0), num(d.z, -1000, 1000, 0), num(d.r, 0, 3, 0) | 0);
-    A.y = num(d.y, 0.2, 1.5, 0.2); A.n = num(d.n, 1, PORT.max, 4) | 0; A.name = String(d.name || '空港').slice(0, 10); A.last = d.last == null ? null : num(d.last, 0, 1e9, 0); A.month = num(d.month, 0, 1e9, 0);
+    A.y = num(d.y, 0.2, 1.5, 0.2); A.name = String(d.name || '空港').slice(0, 10);
+    const ro = d.ro && typeof d.ro === 'object' ? d.ro : null; let left = PORT.max;
+    if (ro) for (const r of A.routes) { const v = Object.hasOwn(ro, r.D.k) && Array.isArray(ro[r.D.k]) ? ro[r.D.k] : [0, null, 0]; r.n = num(v[0], 0, left, 0) | 0; left -= r.n; r.last = v[1] == null ? null : num(v[1], 0, 1e9, 0); r.month = num(v[2], 0, 1e9, 0); }
+    if (!A.n) A.share(4);
+    if (!ro) { // 空路ができる前のセーブ：便の数と先月のお客さんを、行き先に分ける
+      A.share(num(d.n, 1, PORT.max, 4) | 0); const n = A.n; for (const r of A.routes) { r.last = d.last == null ? null : num(d.last, 0, 1e9, 0) * r.n / n; r.month = num(d.month, 0, 1e9, 0) * r.n / n; }
+    }
     A.plan(); return A;
   }
 }
