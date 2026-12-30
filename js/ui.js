@@ -6,7 +6,7 @@ import { moodOf, portrait, newLook } from './people.js';
 import { NAMES } from './traffic.js';
 import { WISH, wishText } from './wish.js';
 import { Album, MAX, showAlbum } from './album.js';
-import { TRANSIT, COLORS } from './transit.js';
+import { TRANSIT, COLORS, GAP } from './transit.js';
 import { VERSION } from './version.js';
 
 const WHY = { tax: '住民税', jam: '道のこみぐあい', job: '仕事の少なさ', shop: 'お店の少なさ', noise: '大通りや高速道路の音', power: '停電', water: '断水', air: '空気のよごれ', joy: '公園や神社', trash: 'たまったゴミ', crime: 'どろぼうの心配', vac: '近くの空き家', crowd: '満員のバスや電車', near: '駅やバス停の近さ', plane: '飛行機の音', school: '学校', care: '病院' };
@@ -553,7 +553,7 @@ export class UI {
     this.showCard(`<h3><i class="dot" style="background:#${COLORS[l.c][1].toString(16).padStart(6, '0')}"></i>${esc(l.name)}</h3>${l.off ? '<p class="bad">道がとぎれて、お休みしています</p>' : ''}<dl><dt>先月乗った人</dt><dd>${l.last === null ? '来月わかるよ' : Math.round(l.last).toLocaleString() + '人'}</dd><dt>朝夕のこみ方</dt><dd class="${v >= 1.2 ? 'bad' : 'good'}">${word}（${Math.round(v * 100)}%）</dd><dt>${rail ? '電車' : 'バス'}の間かく</dt><dd>約${Math.max(1, Math.round(l.cycle / l.n / 10))}分</dd><dt>毎月のもうけ</dt><dd>${signed(got - X.keep([l]))}</dd></dl>
       <div class="step"><span>${rail ? '電車' : 'バス'}の数</span><button class="btn" id="n0" ${l.n < 2 ? 'disabled' : ''}>−</button><b>${l.n}</b><button class="btn" id="n1" ${l.n >= most ? 'disabled' : ''}>＋</button></div>
       ${rail ? `<div class="step"><span>1本の長さ</span><button class="btn" id="c0" ${l.cars < 3 ? 'disabled' : ''}>−</button><b>${l.cars}両</b><button class="btn" id="c1" ${l.cars > 5 ? 'disabled' : ''}>＋</button></div>` : ''}
-      <p>＋は${yen(one)}${rail ? `、2両のばすと${yen(l.n * 2 * T.unit)}` : ''}</p><div class="row"><button class="btn" id="lR">名前をかえる</button><button class="btn red" id="lD">なくす</button></div>`);
+      ${l.n < most && l.cycle / l.n <= GAP ? `<p class="warn">${rail ? '電車' : 'バス'}の間が、もう十分短いよ。これ以上ふやしても、運べる人はふえません</p>` : ''}<p>＋は${yen(one)}${rail ? `、2両のばすと${yen(l.n * 2 * T.unit)}` : ''}</p><div class="row"><button class="btn" id="lR">名前をかえる</button><button class="btn red" id="lD">なくす</button></div>`);
     const pay = (c, fn) => { if (c > C.money) return this.no('お金が足りません'); if (c) W.mark(); C.money -= c; fn(); X.change(); this.beep('tap'); this.showLine(l); this.refresh(); };
     $('n0').onclick = () => pay(0, () => l.n--); $('n1').onclick = () => pay(one, () => l.n++);
     if (rail) { $('c0').onclick = () => pay(0, () => { l.cars -= 2; }); $('c1').onclick = () => pay(l.n * 2 * T.unit, () => { l.cars += 2; l.n = Math.min(l.n, Math.max(1, Math.floor(l.poly.len * 2 / (l.cars * 13 + 130)))); }); }

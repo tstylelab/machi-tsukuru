@@ -1,5 +1,5 @@
 // このファイルは _tools/make-sw.js が作る（手で直さない）。ゲームを端末に入れておき、電波がなくても開けるようにする
-const NAME = 'machi-72db48ac50';
+const NAME = 'machi-09490f49ad';
 const FILES = ["./","style.css","manifest.webmanifest","js/airport.js","js/album.js","js/buildings.js","js/graph.js","js/land.js","js/main.js","js/people.js","js/render.js","js/roads.js","js/save.js","js/sim.js","js/terrain.js","js/traffic.js","js/transit.js","js/ui.js","js/version.js","js/wish.js","lib/three.core.js","lib/three.module.js","icons/apple-180.png","icons/icon-192.png","icons/icon-512.png","icons/mask-512.png"];
 self.addEventListener('install', e => e.waitUntil(caches.open(NAME).then(c => c.addAll(FILES.map(f => new Request(f, { cache: 'reload' })))).then(() => self.skipWaiting())));
 // 古い版の入れ物を片づける（このゲームの物だけ）

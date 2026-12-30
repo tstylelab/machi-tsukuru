@@ -6,9 +6,10 @@ export const RAIL_Y = 8.4, LEVEL = 6.8;      // 線路の高さ。ほかの線�
 export const CAR_L = 13, PLAT = 40;          // 電車1両の長さ / ホームの長さの半分
 export const TRANSIT = {
   // stop=停留所の値段 / unit=1台（1両）の値段 / keep=毎月の費用 / seat=ゆったり乗れる人数 / reach=歩いて行く広さ / fare=1回のお金（1か月ぶん）
-  bus: { name: 'バス', stop: 3e6, unit: 2.5e7, keep: 9e5, stopKeep: 3e4, seat: 3, reach: 320, fare: 2400, max: 10 },
+  bus: { name: 'バス', stop: 3e6, unit: 2.5e7, keep: 9e5, stopKeep: 3e4, seat: 3, reach: 320, fare: 2400, max: 20 },
   rail: { name: '電車', stop: 2e8, meter: 5e5, unit: 4e7, keep: 9e5, stopKeep: 1.2e6, meterKeep: 2500, seat: 3, reach: 480, fare: 3400, max: 8, need: 2000 },
 };
+export const GAP = 20;                       // バスや電車の間は、これより短くならない（秒）
 export const COLORS = [['あお線', 0x1f6fc4], ['みどり線', 0x2c9a4b], ['だいだい線', 0xe5781e], ['あか線', 0xcf3339], ['むらさき線', 0x7f4db3], ['みずいろ線', 0x18a5b8], ['ももいろ線', 0xd95c93], ['きいろ線', 0xd9a514]];
 const WALK = 0.54;                            // 1m歩く「めんどうさ」（秒）
 const dist = (a, b) => Math.hypot(a.x - b.x, a.z - b.z);
@@ -129,7 +130,7 @@ export class Transit {
 
   // ---------- 1時間ごとの計算 ----------
   /** 1時間に、ゆったり運べる人数（片方向） */
-  room(l) { return 3600 / Math.max(20, l.cycle / l.n) * TRANSIT[l.kind].seat * (l.kind === 'rail' ? l.cars : 1); }
+  room(l) { return 3600 / Math.max(GAP, l.cycle / l.n) * TRANSIT[l.kind].seat * (l.kind === 'rail' ? l.cars : 1); }
   tick() {
     for (const l of this.lines) {
       let top = 0; const room = this.room(l);
