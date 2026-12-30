@@ -6,7 +6,7 @@ import { moodOf, portrait, newLook } from './people.js';
 import { NAMES } from './traffic.js';
 import { WISH, wishText } from './wish.js';
 import { Album, MAX, showAlbum } from './album.js';
-import { TRANSIT, COLORS, GAP } from './transit.js';
+import { TRANSIT, COLORS, GAP, LINES } from './transit.js';
 import { VERSION } from './version.js';
 
 const WHY = { tax: '住民税', jam: '道のこみぐあい', job: '仕事の少なさ', shop: 'お店の少なさ', noise: '大通りや高速道路の音', power: '停電', water: '断水', air: '空気のよごれ', joy: '公園や神社', trash: 'たまったゴミ', crime: 'どろぼうの心配', vac: '近くの空き家', crowd: '満員のバスや電車', near: '駅やバス停の近さ', plane: '飛行機の音', school: '学校', care: '病院' };
@@ -511,7 +511,7 @@ export class UI {
   }
   tapTransit(g, x, y) {
     const D = this.draft, W = this.W, X = W.transit, T = TRANSIT[D.kind], last = D.pts[D.pts.length - 1];
-    if (!D.pts.length) { const l = this.lineAt(x, y); if (l) return this.showLine(l); if (X.lines.length >= 12) return this.no('路線は12本までだよ'); }
+    if (!D.pts.length) { const l = this.lineAt(x, y); if (l) return this.showLine(l); if (X.lines.length >= LINES) return this.no(`路線は、バスと電車を合わせて${LINES}本までだよ`); }
     this.closeCard();
     const far = d => !last || Math.hypot(last.x - g.x, last.z - g.z) >= d;
     if (D.kind === 'bus') {

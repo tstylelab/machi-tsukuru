@@ -9,6 +9,7 @@ export const TRANSIT = {
   bus: { name: 'バス', stop: 3e6, unit: 2.5e7, keep: 9e5, stopKeep: 3e4, seat: 3, reach: 320, fare: 2400, max: 20 },
   rail: { name: '電車', stop: 2e8, meter: 5e5, unit: 4e7, keep: 9e5, stopKeep: 1.2e6, meterKeep: 2500, seat: 3, reach: 480, fare: 3400, max: 8, need: 2000 },
 };
+export const LINES = 24;                     // 路線の数の上限（バスと電車を合わせて）
 export const GAP = 20;                       // バスや電車の間は、これより短くならない（秒）
 export const COLORS = [['あお線', 0x1f6fc4], ['みどり線', 0x2c9a4b], ['だいだい線', 0xe5781e], ['あか線', 0xcf3339], ['むらさき線', 0x7f4db3], ['みずいろ線', 0x18a5b8], ['ももいろ線', 0xd95c93], ['きいろ線', 0xd9a514]];
 const WALK = 0.54;                            // 1m歩く「めんどうさ」（秒）
@@ -107,10 +108,11 @@ export class Transit {
   // ---------- 路線をふやす・へらす ----------
   add(P, o = {}) {
     const rail = P.kind === 'rail', used = new Set(this.lines.filter(l => l.kind === P.kind).map(l => l.c));
-    let c = COLORS.findIndex((_, i) => !used.has(i)); if (c < 0) c = this.nextId % COLORS.length;
+    let c = COLORS.findIndex((_, i) => !used.has(i)); if (c < 0) { const n = COLORS.map((_, i) => this.lines.filter(l => l.kind === P.kind && l.c === i).length); c = n.indexOf(Math.min(...n)); } // 全部使ったら、少ない色から
     if (Number.isInteger(o.c)) c = o.c;
-    const no = this.lines.filter(l => l.kind === 'bus').length + 1;
-    const l = Object.assign(P, { id: this.nextId++, c, name: rail ? COLORS[c][0] : `${no}番バス`, n: rail ? 2 : 1, cars: 2, month: 0, last: null, load: 0, peak: 0, trains: [], wait: 0 }, o);
+    const has = t => this.lines.some(l => l.name === t); let no = this.lines.filter(l => l.kind === 'bus').length + 1, name = `${no}番バス`;
+    if (rail) { name = COLORS[c][0]; for (let k = 2; has(name); k++) name = COLORS[c][0] + k; } else while (has(name)) name = `${++no}番バス`; // 同じ名前にしない
+    const l = Object.assign(P, { id: this.nextId++, c, name, n: rail ? 2 : 1, cars: 2, month: 0, last: null, load: 0, peak: 0, trains: [], wait: 0 }, o);
     l.flow = l.times.map(() => [0, 0]); l.acc = l.times.map(() => [0, 0]);
     this.lines.push(l); this.change(); return l;
   }
@@ -147,6 +149,10 @@ export class Transit {
       if (l.off) continue;
       l.stops.forEach((s, i) => this.nodes.push({ l, i, x: s.x, z: s.z, out: !!s.out, r: TRANSIT[l.kind].reach }));
     }
+    if (this.hopV === this.version) return;
+    // 歩いて乗りかえられる駅。路線が変わった時だけ調べる（毎回調べると、路線が多い街で重くなる）
+    const N = this.nodes; this.hopV = this.version; this.hops = N.map(() => []);
+    for (let u = 0; u < N.length; u++) if (!N[u].out) for (let v = 0; v < N.length; v++) if (N[v].l !== N[u].l && !N[v].out) { const d = dist(N[u], N[v]); if (d < 170) this.hops[u].push(v, d); }
   }
   /** この駅から、ほかの駅への一番楽な行き方 */
   from(a) {
@@ -158,7 +164,7 @@ export class Transit {
       done[u] = 1; const p = N[u], l = p.l, go = (v, c) => { if (D[u] + c < D[v]) { D[v] = D[u] + c; V[v] = u; } };
       if (p.i > 0) go(u - 1, l.times[p.i - 1] + this.squeeze(l, p.i - 1, 1));
       if (p.i < l.stops.length - 1) go(u + 1, l.times[p.i] + this.squeeze(l, p.i, 0));
-      if (!p.out) for (let v = 0; v < n; v++) if (N[v].l !== l && !N[v].out) { const d = dist(p, N[v]); if (d < 170) go(v, d * WALK + N[v].l.wait * 0.8 + 12); }
+      for (let k = 0, H = this.hops[u]; k < H.length; k += 2) go(H[k], H[k + 1] * WALK + N[H[k]].l.wait * 0.8 + 12);
     }
     o = { D, V }; this.cache.set(a, o); return o;
   }
@@ -227,7 +233,7 @@ export class Transit {
   pack() { const r = v => Math.round(v * 100) / 100; return this.lines.map(l => ({ k: l.kind, name: l.name, c: l.c, n: l.n, cars: l.cars, last: l.last === null ? null : Math.round(l.last), month: Math.round(l.month), peak: r(l.peak), side: l.side, lvl: l.lvl, pts: (l.kind === 'rail' ? l.pts : l.stops).map(p => [r(p.x), r(p.z), l.kind === 'bus' || p.st ? 1 : 0]) })); }
   unpack(list) {
     this.lines = [];
-    for (const d of (Array.isArray(list) ? list : []).slice(0, 20)) {
+    for (const d of (Array.isArray(list) ? list : []).slice(0, LINES)) {
       if (!d || typeof d !== 'object' || !TRANSIT[d.k] || !Object.hasOwn(TRANSIT, d.k) || !Array.isArray(d.pts)) continue;
       const pts = d.pts.filter(Array.isArray).slice(0, 40).map(p => ({ x: num(p[0], -1000, 1000, 0), z: num(p[1], -1000, 1000, 0), st: !!p[2] }));
       const P = d.k === 'bus' ? this.busPlan(pts) : pts.length ? this.railPlan(pts, d.side === 'w' || d.side === 'e' ? d.side : '', num(d.lvl, 0, 2, 0) | 0) : { ok: false };
