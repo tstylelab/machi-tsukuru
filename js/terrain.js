@@ -26,6 +26,7 @@ const clamp01 = v => (v < 0 ? 0 : v > 1 ? 1 : v);
 function smooth(a, b, v) { const t = clamp01((v - a) / (b - a)); return t * t * (3 - 2 * t); }
 const lerp = (a, b, t) => a + (b - a) * t;
 
+const riverW = z => 24 + (z + 1000) * 0.013; // 川のまん中から岸まで
 export function riverX(z) { return 210 + 95 * Math.sin(z / 300) + 40 * Math.sin(z / 130 + 1); }
 
 function rawHeight(x, z) {
@@ -34,7 +35,7 @@ function rawHeight(x, z) {
   const north = smooth(-590, -1250, z + (wob - 0.5) * 260);
   const side = smooth(1030, 1500, Math.abs(x)) * (1 - Math.exp(-((z / 130) ** 2)));
   const river = Math.abs(x - riverX(z));
-  const width = 24 + (z + 1000) * 0.013;
+  const width = riverW(z);
   const valley = smooth(width + 14, width + 260, river);
   const rough = fbm(x / 150, z / 150);
   let h = north * (70 + 210 * rough) * (0.12 + 0.88 * valley) + side * (20 + 110 * rough);
@@ -69,15 +70,19 @@ export const isMountain = (x, z) => heightAt(x, z) >= 1.2;
 // 32m四方の「区画」ごとに、山を高さ0まで平らにする。まわりは、くずれないように斜めにけずる
 export const DIG = CELL * 2, NB = N / 2;
 export const natural = heights.slice();          // 開拓する前の高さ
-export const ground = { version: 1, cuts: new Set() };
+export const ground = { version: 1, cuts: new Set(), fills: new Set() }; // cuts=けずった山 fills=うめた海
 const SLOPE = 1.25, R = N + 1, INF = 1e9;        // 横に1m進むと1.25m上がる斜面
 export const blockAt = (x, z) => Math.floor((z + VIEW) / DIG) * NB + Math.floor((x + VIEW) / DIG);
 export const blockCenter = k => ({ x: (k % NB + 0.5) * DIG - VIEW, z: (Math.floor(k / NB) + 0.5) * DIG - VIEW });
 
-/** この区画をけずった時の、地形ぜんぶの高さ */
-function shape(cuts) {
-  const D = new Float32Array(R * R).fill(INF), h = natural.slice();
+/** 区画の9つの点（heights の番号） */
+const points = k => { const i = (k % NB) * 2, j = Math.floor(k / NB) * 2, a = []; for (let b = 0; b < 3; b++) for (let c = 0; c < 3; c++) a.push((j + b) * R + i + c); return a; };
+/** 山をけずって、海をうめた時の、地形ぜんぶの高さ */
+function shape(cuts, fills) {
+  const h = natural.slice();
+  for (const k of fills) for (const p of points(k)) h[p] = Math.max(h[p], 0); // うめた海は、高さ0の陸になる
   if (!cuts.size) return h;
+  const D = new Float32Array(R * R).fill(INF);
   for (const k of cuts) { const i = (k % NB) * 2, j = Math.floor(k / NB) * 2; for (let b = 0; b < 3; b++) for (let a = 0; a < 3; a++) D[(j + b) * R + i + a] = 0; }
   // 一番近い開拓地までのきょりを、行きと帰りの2回で調べる
   const s = CELL, q = CELL * Math.SQRT2;
@@ -86,14 +91,15 @@ function shape(cuts) {
   for (let k = 0; k < h.length; k++) if (h[k] > 0) h[k] = Math.min(h[k], D[k] * SLOPE);
   return h;
 }
-export function setCuts(list) {
-  const ok = [...list].filter(k => Number.isInteger(k) && k >= 0 && k < NB * NB && inMap(blockCenter(k).x, blockCenter(k).z));
-  if (!ok.length && !ground.cuts.size) return;
-  ground.cuts = new Set(ok); heights.set(shape(ground.cuts)); ground.version++;
+const inside = k => Number.isInteger(k) && k >= 0 && k < NB * NB && inMap(blockCenter(k).x, blockCenter(k).z);
+export function setGround(cuts, fills) {
+  const c = new Set([...cuts].filter(inside)), f = new Set([...fills].filter(k => inside(k) && seaBlock(k) === 'sea'));
+  if (!c.size && !f.size && !ground.cuts.size && !ground.fills.size) return;
+  ground.cuts = c; ground.fills = f; heights.set(shape(c, f)); ground.version++;
 }
 /** 追加で開拓すると、どれだけの土をけずるか（立方メートル） */
 export function digVolume(more) {
-  const h = shape(new Set([...ground.cuts, ...more])); let v = 0;
+  const h = shape(new Set([...ground.cuts, ...more]), ground.fills); let v = 0;
   for (let k = 0; k < h.length; k++) v += heights[k] - h[k];
   return v * CELL * CELL;
 }
@@ -111,4 +117,31 @@ export function digCheck(k, land, pick) {
   if (![-1, 1].every(a => [-1, 1].every(b => land.owned(c.x + a * (DIG / 2 - 2), c.z + b * (DIG / 2 - 2))))) return 'まだ買っていない土地だよ。先に「土地」で買ってね';
   if (look(k).flat || [k - 1, k + 1, k - NB, k + NB].some(n => pick.has(n) || ground.cuts.has(n))) return '';
   return '山のふもとから、順番に開拓してね';
+}
+
+// ---------- 海のうめ立て ----------
+/** もとの地形で、海の区画なら 'sea'、川や川の出口なら 'river'、水がなければ '' */
+function seaBlock(k) {
+  let wet = false, river = false;
+  for (const p of points(k)) { const x = (p % R) * CELL - VIEW, z = Math.floor(p / R) * CELL - VIEW; if (natural[p] < -0.5) wet = true; if (Math.abs(x - riverX(z)) < riverW(z) + 16) river = true; }
+  return !wet ? '' : river ? 'river' : 'sea';
+}
+/** 追加でうめると、どれだけの土がいるか（立方メートル） */
+export function fillVolume(more) {
+  const s = new Set(); for (const k of more) for (const p of points(k)) s.add(p);
+  let v = 0; for (const p of s) v += Math.max(0, -heights[p]);
+  return v * CELL * CELL;
+}
+/** うめ立てできる所か。できない時は理由を返す（pick=えらんでいる区画 port=空港） */
+export function fillCheck(k, land, pick, port) {
+  const c = blockCenter(k);
+  if (!inMap(c.x, c.z)) return '街の外は、うめ立てできないよ';
+  const s = seaBlock(k);
+  if (!s) return 'ここは海じゃないよ。青い海をえらんでね';
+  if (s === 'river') return '川や川の出口は、うめられないよ。水の通り道をのこしてね';
+  if (ground.fills.has(k)) return 'ここは、もううめ立てたよ';
+  if (![-1, 1].every(a => [-1, 1].every(b => land.owned(c.x + a * (DIG / 2 - 2), c.z + b * (DIG / 2 - 2))))) return 'まだ買っていない場所だよ。先に「土地」で買ってね';
+  if (port && port.inside(c.x, c.z, DIG / 2)) return 'ここは空港だよ';
+  if (points(k).some(p => heights[p] > -0.5) || [k - 1, k + 1, k - NB, k + NB].some(n => pick.has(n))) return '';
+  return '岸のとなりから、順番にうめてね';
 }

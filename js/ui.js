@@ -1,7 +1,7 @@
 // 操作画面：指やマウスの動き、ボタン、お知らせ、お金の画面
 import { ROAD, HIGH, BIG, pointAt } from './roads.js';
 import { KIND, FAC, ZONE_NAME, MOVE, moveCost, running } from './buildings.js';
-import { isWater, ground, setCuts, digCheck, digVolume, blockAt, DIG, HALF } from './terrain.js';
+import { isWater, ground, setGround, digCheck, digVolume, fillCheck, fillVolume, blockAt, DIG, HALF } from './terrain.js';
 import { moodOf, portrait, newLook } from './people.js';
 import { NAMES } from './traffic.js';
 import { WISH, wishText } from './wish.js';
@@ -205,8 +205,10 @@ export class UI {
     } else if (ZONES[t]) o.innerHTML = `<span>道ぞいの土地をなぞって、${ZONE_NAME[ZONES[t]]}の場所を決めよう（無料）</span>`;
     else if (t === 'land') o.innerHTML = '<span>青い土地をタップすると買えるよ。となりから順番に広げよう</span>';
     else if (t === 'dig') {
-      const n = this.pick.size;
-      o.innerHTML = n ? `<span>${n}か所・${yen(this.digCost)}</span><button class="btn" id="dNo">やめる</button><button class="btn main" id="dOk">平らにする</button>` : '<span>黄色い山をなぞって、平らにする所をえらんでね（2本指で景色が動くよ）</span>';
+      const n = this.pick.size, sea = this.sea;
+      o.innerHTML = n ? `<span>${n}か所・${yen(this.digCost)}</span><button class="btn" id="dNo">やめる</button><button class="btn main" id="dOk">${sea ? 'うめ立てる' : '平らにする'}</button>`
+        : `<div class="seg"><button data-sea="0" class="${sea ? '' : 'on'}">山をけずる</button><button data-sea="1" class="${sea ? 'on' : ''}">海をうめる</button></div><span>${this.digCan ? `黄色い${sea ? '海' : '山'}をなぞって、${sea ? 'うめる' : '平らにする'}所をえらんでね（2本指で景色が動くよ）` : sea ? 'うめられる海がないよ。「土地」で、南の海のそばを買ってね' : 'けずれる山がないよ。「土地」で、山のそばを買ってね'}</span>`;
+      for (const b of o.querySelectorAll('[data-sea]')) b.onclick = () => { this.sea = b.dataset.sea === '1'; this.beep('tap'); this.digShow(); this.options(); };
       if (n) { $('dNo').onclick = () => { this.pick.clear(); this.digShow(); this.options(); }; $('dOk').onclick = () => this.dig(); }
     }
     else if (t === 'name') o.innerHTML = '<span>名前をつけたい場所をタップしてね</span>';
@@ -436,22 +438,24 @@ export class UI {
     if (e && e.d < ROAD[e.e.type].hw) return this.showRoad(e.e);
     this.closeCard();
   }
-  // ---------- 山の開拓 ----------
+  // ---------- 山の開拓と、海のうめ立て ----------
+  digWhy(k) { const R = this.W.roads; return this.sea ? fillCheck(k, R.land, this.pick, R.airport) : digCheck(k, R.land, this.pick); }
   digShow() {
     const W = this.W, V = W.view, on = this.tool === 'dig' && W.playing;
     if (!on) return V.setDig(null);
-    const can = [], M = Math.ceil(HALF / DIG); // 開拓できる区画をさがす
-    for (let j = -M; j < M; j++) for (let i = -M; i < M; i++) { const k = blockAt(i * DIG + DIG / 2, j * DIG + DIG / 2); if (!digCheck(k, W.roads.land, this.pick)) can.push(k); }
-    this.digCost = this.pick.size ? Math.max(this.pick.size * 2e6, Math.round(digVolume(this.pick) * 800 / 1e5) * 1e5) : 0;
+    const can = [], M = Math.ceil(HALF / DIG); // 開拓やうめ立てができる区画をさがす
+    for (let j = -M; j < M; j++) for (let i = -M; i < M; i++) { const k = blockAt(i * DIG + DIG / 2, j * DIG + DIG / 2); if (!this.digWhy(k)) can.push(k); }
+    const n = this.pick.size; this.digCan = can.length;
+    this.digCost = !n ? 0 : this.sea ? Math.max(n * 5e6, Math.round(fillVolume(this.pick) * 2000 / 1e5) * 1e5) : Math.max(n * 2e6, Math.round(digVolume(this.pick) * 800 / 1e5) * 1e5);
     V.setDig(can, this.pick);
   }
   digPaint(x0, y0, x1, y1, tap) {
     const W = this.W, V = W.view, n = Math.ceil(Math.hypot(x1 - x0, y1 - y0) / 10); let change = false, why = '';
     for (let i = 0; i <= n; i++) {
-      const f = n ? i / n : 0, g = V.hill(x0 + (x1 - x0) * f, y0 + (y1 - y0) * f); if (!g) continue;
+      const f = n ? i / n : 0, g = V[this.sea ? 'ground' : 'hill'](x0 + (x1 - x0) * f, y0 + (y1 - y0) * f); if (!g) continue;
       const k = blockAt(g.x, g.z);
       if (this.pick.has(k)) { if (tap) { this.pick.delete(k); change = true; } continue; }
-      why = digCheck(k, W.roads.land, this.pick);
+      why = this.digWhy(k);
       if (!why) { if (this.pick.size >= 60) { why = '一度にえらべるのは60か所までだよ'; continue; } this.pick.add(k); change = true; }
     }
     if (change) { this.digShow(); this.options(); } else if (tap && why) this.no(why);
@@ -460,9 +464,8 @@ export class UI {
     const W = this.W, C = W.city, cost = this.digCost;
     if (!this.pick.size) return;
     if (cost > C.money) return this.no(`お金が足りません（${yen(cost)}かかります）`);
-    W.mark(); C.money -= cost; setCuts([...ground.cuts, ...this.pick]); this.pick.clear();
-    for (const e of W.roads.liveEdges()) e.fresh = true;
-    W.roadsChanged(); this.digShow(); this.options(); this.beep('buy'); this.toast('山を開拓しました！道を引いて、街を広げよう'); this.refresh();
+    W.mark(); C.money -= cost; setGround(this.sea ? ground.cuts : [...ground.cuts, ...this.pick], this.sea ? [...ground.fills, ...this.pick] : ground.fills); this.pick.clear();
+    W.roads.reground(); W.roadsChanged(); this.digShow(); this.options(); this.beep('buy'); this.toast(this.sea ? '海をうめて、新しい土地ができました！道を引こう' : '山を開拓しました！道を引いて、街を広げよう'); this.refresh();
   }
   // ---------- 空港 ----------
   tapPort(g) {
@@ -641,7 +644,7 @@ export class UI {
     if (L.own[k]) return this.toast('もう持っている土地だよ');
     if (!L.canBuy(k)) return this.no('持っている土地の、となりから買えるよ');
     const p = L.price(k), f = L.flat(k);
-    this.confirm('この土地を買いますか？', `ねだん：${yen(p)}（今のお金：${yen(C.money)}）。広さは400m×400m。${f > 0.8 ? '平らで使いやすい土地です。' : f > 0.35 ? '山や水の場所もある土地です。' : 'ほとんどが山か水です。山は「山」の道具で平らにできます。'}`, '買う', () => {
+    this.confirm('この土地を買いますか？', `ねだん：${yen(p)}（今のお金：${yen(C.money)}）。広さは400m×400m。${f > 0.8 ? '平らで使いやすい土地です。' : f > 0.35 ? '山や水の場所もある土地です。' : 'ほとんどが山か水です。「山・海」の道具で、平らな土地にできます。'}`, '買う', () => {
       if (C.money < p) return this.no('お金が足りません');
       W.mark(); C.money -= p; L.buy(k); for (const e of W.roads.liveEdges()) e.fresh = true; W.roadsChanged(); this.labKey = ''; this.beep('buy'); this.toast('土地が広がりました！'); this.refresh();
     });

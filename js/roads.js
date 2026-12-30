@@ -98,11 +98,16 @@ export class Roads {
       trimA: 0, trimB: 0, water: 0, lvl,
       q: [[[], [], []], [[], [], []]], pend: [[0, 0, 0], [0, 0, 0]],
     };
-    if (!high) for (let s = 2.5; s < e.len; s += 5) { const p = pointAt(e, s); if (isWater(p.x, p.z)) e.water += 5; }
+    if (!high) this.wet(e);
     this.edges.push(e);
     A.edges.push(id); B.edges.push(id);
     return e;
   }
+
+  /** 道の、水の上（橋）の長さを数える */
+  wet(e) { e.water = 0; for (let s = 2.5; s < e.len; s += 5) { const p = pointAt(e, s); if (isWater(p.x, p.z)) e.water += 5; } }
+  /** 山や海の形が変わった時に呼ぶ。橋の下がうまった道は、ふつうの道になる */
+  reground() { for (const e of this.liveEdges()) { e.fresh = true; if (e.type !== HIGH) this.wet(e); } this.version++; }
 
   removeEdge(id) {
     const e = this.edges[id];
@@ -282,7 +287,7 @@ export class Roads {
       if (!inMap(p.x, p.z)) return fail('ここは街の外だよ');
       if (this.land && !this.land.owned(p.x, p.z)) return fail('まだ買っていない土地だよ');
       if (this.airport && this.airport.inside(p.x, p.z, 8)) return fail('ここは空港だよ');
-      if (isMountain(p.x, p.z)) return fail('山だよ。「山」の道具で平らにすると作れるよ');
+      if (isMountain(p.x, p.z)) return fail('山だよ。「山・海」の道具で平らにすると作れるよ');
       if (isWater(p.x, p.z)) water += 5;
     }
     water = Math.min(water, poly.len);

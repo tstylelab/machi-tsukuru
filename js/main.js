@@ -5,7 +5,7 @@ import { City } from './sim.js';
 import { Traffic } from './traffic.js';
 import { View } from './render.js';
 import { Land } from './land.js';
-import { ground, setCuts } from './terrain.js';
+import { ground, setGround } from './terrain.js';
 import { Transit } from './transit.js';
 import { UI } from './ui.js';
 import * as store from './save.js';
@@ -15,7 +15,7 @@ const W = { slot: 0, playing: false, speed: 1, always: false, quality: 'auto', f
 W.view = new View(document.getElementById('view')); W.album = new Album();
 
 function fresh() {
-  setCuts([]);
+  setGround([], []);
   W.roads = new Roads();
   const R = W.roads; R.land = new Land();
   // となり町からの道。東西に1本ずつある

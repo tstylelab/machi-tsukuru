@@ -3,7 +3,7 @@ import { newBuilding, FAC } from './buildings.js';
 import { HIST } from './sim.js';
 import { HIGH, BIG } from './roads.js';
 import { Land } from './land.js';
-import { ground, setCuts } from './terrain.js';
+import { ground, setGround } from './terrain.js';
 import { Airport } from './airport.js';
 import { newId } from './album.js';
 
@@ -23,7 +23,7 @@ export function pack(W) {
   });
   return {
     app: 'machi', v: 8, at: Date.now(), nodes, edges, lots,
-    city: { name: C.name, money: Math.round(C.money), loan: C.loan, tax: C.tax, month: C.month, hour: C.hour, best: C.best, goal: C.goal, last: C.last, pop: C.pop, clean: C.clean, grace: C.grace, grace2: C.grace2, grace3: C.grace3, hist: C.hist, wish: C.wishes.pack(), aid: C.aid, shot: C.shot, snap: C.snap, toll: Math.round(C.toll), tollLast: C.tollLast === null ? null : Math.round(C.tollLast), transit: W.transit.pack(), port: R.airport ? R.airport.pack() : null, areas: C.areas.map(a => ({ name: a.name, x: r1(a.x), z: r1(a.z) })), land: R.land.list(), cuts: [...ground.cuts] },
+    city: { name: C.name, money: Math.round(C.money), loan: C.loan, tax: C.tax, month: C.month, hour: C.hour, best: C.best, goal: C.goal, last: C.last, pop: C.pop, clean: C.clean, grace: C.grace, grace2: C.grace2, grace3: C.grace3, hist: C.hist, wish: C.wishes.pack(), aid: C.aid, shot: C.shot, snap: C.snap, toll: Math.round(C.toll), tollLast: C.tollLast === null ? null : Math.round(C.tollLast), transit: W.transit.pack(), port: R.airport ? R.airport.pack() : null, areas: C.areas.map(a => ({ name: a.name, x: r1(a.x), z: r1(a.z) })), land: R.land.list(), cuts: [...ground.cuts], fills: [...ground.fills] },
     cam: { ...W.view.want },
   };
 }
@@ -33,7 +33,7 @@ export function unpack(W, d) {
   if (!d || d.app !== 'machi' || !Array.isArray(d.nodes) || !Array.isArray(d.edges) || !Array.isArray(d.lots) || !d.city) throw new Error('このゲームの保存データではありません');
   const { roads: R, lots: L, city: C } = W;
   const num = (v, a, b, def) => (Number.isFinite(v) ? Math.min(b, Math.max(a, v)) : def);
-  setCuts(Array.isArray(d.city.cuts) ? d.city.cuts : []); // 開拓した山
+  setGround(Array.isArray(d.city.cuts) ? d.city.cuts : [], Array.isArray(d.city.fills) ? d.city.fills : []); // 開拓した山と、うめた海
   R.nodes = []; R.edges = [];
   for (const n of d.nodes) R.addNode(num(n[0], -1600, 1600, 0), num(n[1], -1600, 1600, 0), !!n[2], (num(n[3], 0, 3, 0) | 0) - 1);
   for (const e of d.edges) {

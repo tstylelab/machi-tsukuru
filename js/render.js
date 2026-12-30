@@ -1,6 +1,6 @@
 // 3D表示。同じ形はまとめて1回で描く（InstancedMesh）ので、街が大きくなっても軽い
 import * as THREE from '../lib/three.module.js';
-import { heightGrid, heightAt, fbm, isFlat, isWater, HALF, WATER_Y, natural, blockCenter, DIG } from './terrain.js';
+import { heightGrid, heightAt, fbm, isFlat, isWater, HALF, WATER_Y, natural, ground, blockCenter, DIG } from './terrain.js';
 import { ROAD, HIGH, BIG, pointAt } from './roads.js';
 import { LOT_W, LOT_D, FAC, MOVE } from './buildings.js';
 import { TILE, NT } from './land.js';
@@ -251,6 +251,7 @@ export class View {
   landColor(k, h) {
     const P = this.landPaint, c = P.c, f = this.landTone[k];
     if (h < -0.6) return c.copy(P.sand).lerp(P.bed, smooth(-0.6, -4, h));
+    if (natural[k] < -0.6) return c.copy(P.soil).lerp(P.grass, 0.35 + 0.5 * smooth(0.35, 0.65, f)); // うめ立てた土地
     if (h < natural[k] - 0.5) return h < 1.2 ? c.copy(P.soil).lerp(P.grass, 0.25 + 0.5 * smooth(0.35, 0.65, f)) : c.copy(P.cliff).lerp(P.cliff2, smooth(0.42, 0.6, f)); // 開拓した土地と、けずった斜面
     if (h < 1.2) return c.copy(P.grass).lerp(P.grass2, smooth(0.35, 0.65, f));
     return c.copy(P.grass2).lerp(f > 0.5 ? P.forest : P.forest2, smooth(1, 14, h)).lerp(P.rock, smooth(190, 270, h));
@@ -261,7 +262,18 @@ export class View {
     for (let k = 0; k < heights.length; k++) { p.array[k * 3 + 1] = heights[k]; const c = this.landColor(k, heights[k]); q.array[k * 3] = c.r; q.array[k * 3 + 1] = c.g; q.array[k * 3 + 2] = c.b; }
     this.terra.computeVertexNormals(); p.needsUpdate = q.needsUpdate = this.terra.attributes.normal.needsUpdate = true;
     for (const t of [...this.hills, ...this.trees]) t.dug = heightAt(t.x, t.z) < t.y - 0.3;
-    this.hillTrees();
+    this.hillTrees(); this.seawall();
+  }
+  /** うめ立てた土地と海のさかいに、コンクリートの岸を作る（全部で1つの形にまとめるので軽い） */
+  seawall() {
+    if (this.seaWall) { this.scene.remove(this.seaWall); this.seaWall.geometry.dispose(); this.seaWall = null; }
+    if (!ground.fills.size) return;
+    const G = new Geo(), H = DIG / 2, col = C(0xbdb9ad); let n = 0;
+    for (const k of ground.fills) { const c = blockCenter(k); for (const [a, b] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) for (const s of [-8, 8]) {
+      const x = c.x + a * H + b * s, z = c.z + b * H + a * s; if (!isWater(x + a * 6, z + b * 6)) continue;
+      G.box(x + a * 1.6, -5, z + b * 1.6, a ? 3.6 : 22.6, 5.07, a ? 22.6 : 3.6, col); n++;
+    } }
+    if (n) this.scene.add(this.seaWall = new THREE.Mesh(G.build(), this.vert));
   }
   /** 開拓できる所（黄色）と、えらんだ所（オレンジ）を、山の表面に色で出す */
   setDig(can, pick) {
